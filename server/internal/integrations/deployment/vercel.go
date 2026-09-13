@@ -3,6 +3,7 @@ package deployment
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,12 +24,12 @@ var (
 	ErrVercelProjectName          = errors.New("invalid vercel project name")
 	ErrVercelTargetConfig         = errors.New("invalid vercel target configuration")
 	ErrVercelScope                = errors.New("vercel team scope is not accessible")
+	ErrVercelDeploymentRequest    = errors.New("invalid vercel deployment request")
 	ErrVercelUnsupported          = errors.New("vercel operation is not supported")
 )
 
-// VercelProvider implements connection validation and project target management.
-// The remaining deployment lifecycle methods are intentionally left for the
-// deployment execution connector; this adapter only advertises what it does.
+// VercelProvider implements connection validation, target management, and the
+// Vercel deployment lifecycle.
 type VercelProvider struct {
 	BaseURL    string
 	HTTPClient *http.Client
@@ -56,7 +57,10 @@ func NewVercelClient(baseURL string, clients ...*http.Client) *VercelClient {
 func (p *VercelProvider) Kind() string { return "vercel" }
 
 func (p *VercelProvider) Capabilities() core.CapabilitySet {
-	return core.CapabilitySet{TargetDiscovery: true, TargetCreate: true}
+	return core.CapabilitySet{
+		Trigger: true, Status: true, Webhook: true, Evidence: true,
+		TargetDiscovery: true, TargetCreate: true,
+	}
 }
 
 type vercelCredentials struct {
@@ -409,8 +413,9 @@ func normalizeRepository(repository string) string {
 
 func projectTarget(project vercelProject, teamID string) core.RemoteTarget {
 	branch, repository := "", ""
+	repositoryTypeValue := ""
 	if project.Link != nil {
-		branch, repository = project.Link.ProductionBranch, project.Link.Repo
+		branch, repository, repositoryTypeValue = project.Link.ProductionBranch, project.Link.Repo, project.Link.Type
 	}
 	webURL := ""
 	if production, ok := project.Targets["production"]; ok {
@@ -419,21 +424,285 @@ func projectTarget(project vercelProject, teamID string) core.RemoteTarget {
 	if webURL == "" && project.Name != "" {
 		webURL = "https://" + project.Name + ".vercel.app"
 	}
-	metadata, _ := json.Marshal(map[string]string{"team_id": teamID, "framework": project.Framework, "repository": repository})
+	metadata, _ := json.Marshal(map[string]string{"team_id": teamID, "framework": project.Framework, "repository": repository, "repository_type": repositoryTypeValue})
 	return core.RemoteTarget{ExternalID: project.ID, Name: project.Name, Environment: "production", DefaultBranch: branch, WebURL: webURL, Metadata: metadata}
 }
 
-func (p *VercelProvider) TriggerDeployment(context.Context, core.DeploymentRequest) (core.RemoteOperation, error) {
-	return core.RemoteOperation{}, ErrVercelUnsupported
+type vercelDeployment struct {
+	ID           string `json:"id"`
+	URL          string `json:"url"`
+	InspectorURL string `json:"inspectorUrl"`
+	ReadyState   string `json:"readyState"`
+	Target       string `json:"target"`
+	ProjectID    string `json:"projectId"`
+	ErrorCode    string `json:"errorCode"`
+	ErrorMessage string `json:"errorMessage"`
 }
-func (p *VercelProvider) GetOperation(context.Context, core.OperationLookup) (core.RemoteOperation, error) {
-	return core.RemoteOperation{}, ErrVercelUnsupported
+
+type vercelGitSource struct {
+	Type   string `json:"type"`
+	Repo   string `json:"repo,omitempty"`
+	RepoID string `json:"repoId,omitempty"`
+	Ref    string `json:"ref"`
+	SHA    string `json:"sha"`
 }
+
+func vercelTargetDeploymentConfig(target core.RemoteTarget, req core.DeploymentRequest) (repository, repositoryTypeValue, repoID, teamID string) {
+	var metadata map[string]any
+	_ = json.Unmarshal(target.Metadata, &metadata)
+	var config map[string]any
+	_ = json.Unmarshal(req.Config, &config)
+	stringValue := func(key string, sources ...map[string]any) string {
+		for _, source := range sources {
+			if value, ok := source[key].(string); ok && strings.TrimSpace(value) != "" {
+				return strings.TrimSpace(value)
+			}
+		}
+		return ""
+	}
+	repository = stringValue("repository", metadata, config)
+	if repository == "" {
+		repository = stringValue("repo", metadata, config)
+	}
+	repositoryTypeValue = stringValue("repository_type", metadata, config)
+	if repositoryTypeValue == "" {
+		repositoryTypeValue = stringValue("type", metadata, config)
+	}
+	repoID = stringValue("repo_id", metadata, config)
+	if repoID == "" {
+		repoID = stringValue("repoId", metadata, config)
+	}
+	teamID = stringValue("team_id", metadata, config)
+	return
+}
+
+func vercelDeploymentOperation(deployment vercelDeployment, fallbackID string) (core.RemoteOperation, error) {
+	id := strings.TrimSpace(deployment.ID)
+	if id == "" {
+		id = strings.TrimSpace(fallbackID)
+	}
+	if id == "" {
+		return core.RemoteOperation{}, errors.New("vercel deployment response is missing an id")
+	}
+	status, err := normalizeVercelStatus(deployment.ReadyState)
+	if err != nil {
+		return core.RemoteOperation{}, err
+	}
+	evidence := map[string]any{
+		"ready_state": deployment.ReadyState,
+		"target":      deployment.Target,
+		"url":         deployment.URL,
+		"inspect_url": deployment.InspectorURL,
+		"project_id":  deployment.ProjectID,
+	}
+	evidenceJSON, _ := json.Marshal(evidence)
+	return core.RemoteOperation{
+		ProviderOperationID: id,
+		ExternalStatus:      deployment.ReadyState,
+		NormalizedStatus:    status,
+		DeploymentURL:       deployment.URL,
+		InspectURL:          deployment.InspectorURL,
+		Evidence:            evidenceJSON,
+		ErrorMessage:        core.RedactEvidenceText(deployment.ErrorMessage),
+	}, nil
+}
+
+func (p *VercelProvider) TriggerDeployment(ctx context.Context, req core.DeploymentRequest) (core.RemoteOperation, error) {
+	parsed, err := parseVercelCredentials(req.Credentials)
+	if err != nil {
+		return core.RemoteOperation{}, err
+	}
+	projectID := strings.TrimSpace(req.ExternalTarget.ExternalID)
+	commitSHA := strings.TrimSpace(req.CommitSHA)
+	ref := strings.TrimSpace(req.Branch)
+	if ref == "" {
+		ref = strings.TrimSpace(req.ExternalTarget.DefaultBranch)
+	}
+	if projectID == "" || commitSHA == "" || ref == "" {
+		return core.RemoteOperation{}, fmt.Errorf("%w: project, commit_sha, and git ref are required", ErrVercelDeploymentRequest)
+	}
+	repository, repositoryTypeValue, repoID, teamID := vercelTargetDeploymentConfig(req.ExternalTarget, req)
+	if repository == "" && repoID == "" {
+		return core.RemoteOperation{}, fmt.Errorf("%w: repository is required", ErrVercelDeploymentRequest)
+	}
+	if repositoryTypeValue == "" {
+		repositoryTypeValue = repositoryType(repository)
+	}
+	gitSource := vercelGitSource{Type: repositoryTypeValue, Ref: ref, SHA: commitSHA}
+	if repoID != "" {
+		gitSource.RepoID = repoID
+	} else {
+		gitSource.Repo = normalizeRepository(repository)
+	}
+	body := map[string]any{
+		"name":      firstNonEmpty(strings.TrimSpace(req.ExternalTarget.Name), projectID),
+		"project":   projectID,
+		"gitSource": gitSource,
+	}
+	environment := strings.TrimSpace(req.Environment)
+	if environment == "" {
+		environment = strings.TrimSpace(req.ExternalTarget.Environment)
+	}
+	if strings.EqualFold(environment, "production") {
+		body["target"] = "production"
+	}
+	query := "forceNew=1&skipAutoDetectionConfirmation=1"
+	if teamID == "" {
+		teamID = connectionScope(core.ProviderConnection{Config: req.Credentials.Config}).TeamID
+	}
+	if teamID != "" {
+		query += "&teamId=" + url.QueryEscape(teamID)
+	}
+	var deployment vercelDeployment
+	if err := p.doJSON(ctx, http.MethodPost, "/v13/deployments", parsed.Token, query, body, &deployment); err != nil {
+		return core.RemoteOperation{}, err
+	}
+	return vercelDeploymentOperation(deployment, "")
+}
+
+func (p *VercelProvider) GetOperation(ctx context.Context, req core.OperationLookup) (core.RemoteOperation, error) {
+	parsed, err := parseVercelCredentials(req.Credentials)
+	if err != nil {
+		return core.RemoteOperation{}, err
+	}
+	deploymentID := strings.TrimSpace(req.ProviderOperationID)
+	if deploymentID == "" {
+		return core.RemoteOperation{}, fmt.Errorf("%w: provider operation id is required", ErrVercelDeploymentRequest)
+	}
+	_, _, _, teamID := vercelTargetDeploymentConfig(req.ExternalTarget, core.DeploymentRequest{Config: req.Credentials.Config})
+	query := ""
+	if teamID != "" {
+		query = "teamId=" + url.QueryEscape(teamID)
+	}
+	var deployment vercelDeployment
+	if err := p.doJSON(ctx, http.MethodGet, "/v13/deployments/"+url.PathEscape(deploymentID), parsed.Token, query, nil, &deployment); err != nil {
+		return core.RemoteOperation{}, err
+	}
+	return vercelDeploymentOperation(deployment, deploymentID)
+}
+
 func (p *VercelProvider) CancelOperation(context.Context, core.CancelRequest) (core.RemoteOperation, error) {
 	return core.RemoteOperation{}, ErrVercelUnsupported
 }
-func (p *VercelProvider) ParseWebhook(context.Context, core.WebhookRequest) (core.ProviderEvent, error) {
-	return core.ProviderEvent{}, ErrVercelUnsupported
+
+type vercelWebhookPayload struct {
+	Deployment struct {
+		ID           string `json:"id"`
+		URL          string `json:"url"`
+		ReadyState   string `json:"readyState"`
+		ErrorCode    string `json:"errorCode"`
+		ErrorMessage string `json:"errorMessage"`
+	} `json:"deployment"`
+	Links struct {
+		Deployment string `json:"deployment"`
+	} `json:"links"`
+	Project struct {
+		ID string `json:"id"`
+	} `json:"project"`
+	ProjectID string `json:"projectId"`
+	Target    string `json:"target"`
+}
+
+type vercelWebhook struct {
+	ID      string               `json:"id"`
+	Type    string               `json:"type"`
+	Payload vercelWebhookPayload `json:"payload"`
+}
+
+func vercelHeader(headers map[string][]string, name string) string {
+	for key, values := range headers {
+		if strings.EqualFold(key, name) && len(values) > 0 {
+			return values[0]
+		}
+	}
+	return ""
+}
+
+func normalizeVercelStatus(value string) (core.OperationStatus, error) {
+	switch strings.ToUpper(strings.TrimSpace(value)) {
+	case "QUEUED", "PENDING":
+		return core.StatusQueued, nil
+	case "INITIALIZING", "BUILDING":
+		return core.StatusBuilding, nil
+	case "DEPLOYING":
+		return core.StatusDeploying, nil
+	case "READY":
+		return core.StatusReady, nil
+	case "SUCCEEDED", "SUCCESS":
+		return core.StatusSucceeded, nil
+	case "ERROR", "FAILED":
+		return core.StatusFailed, nil
+	case "CANCELED", "CANCELLED":
+		return core.StatusCancelled, nil
+	default:
+		return "", fmt.Errorf("unsupported vercel deployment status %q", value)
+	}
+}
+
+func statusForVercelEvent(eventType, readyState string) (core.OperationStatus, error) {
+	switch strings.ToLower(strings.TrimSpace(eventType)) {
+	case "deployment.created", "deployment":
+		return core.StatusQueued, nil
+	case "deployment.building", "deployment.initializing", "building", "initializing":
+		return core.StatusBuilding, nil
+	case "deployment.ready", "deployment-ready", "ready":
+		return core.StatusReady, nil
+	case "deployment.succeeded", "succeeded":
+		return core.StatusSucceeded, nil
+	case "deployment.error", "deployment-error", "error", "failed":
+		return core.StatusFailed, nil
+	case "deployment.canceled", "deployment.cancelled", "deployment-canceled", "canceled", "cancelled":
+		return core.StatusCancelled, nil
+	default:
+		return normalizeVercelStatus(readyState)
+	}
+}
+
+func (p *VercelProvider) ParseWebhook(ctx context.Context, req core.WebhookRequest) (core.ProviderEvent, error) {
+	if err := ctx.Err(); err != nil {
+		return core.ProviderEvent{}, err
+	}
+	if err := core.VerifyVercelSignature(req.RawBody, vercelHeader(req.Headers, "x-vercel-signature"), string(req.SigningSecret)); err != nil {
+		return core.ProviderEvent{}, err
+	}
+	var webhook vercelWebhook
+	if err := json.Unmarshal(req.RawBody, &webhook); err != nil {
+		return core.ProviderEvent{}, fmt.Errorf("decode vercel webhook: %w", err)
+	}
+	operationID := strings.TrimSpace(webhook.Payload.Deployment.ID)
+	if operationID == "" {
+		return core.ProviderEvent{}, errors.New("vercel webhook has no deployment id")
+	}
+	status, err := statusForVercelEvent(webhook.Type, webhook.Payload.Deployment.ReadyState)
+	if err != nil {
+		return core.ProviderEvent{}, err
+	}
+	eventID := strings.TrimSpace(webhook.ID)
+	if eventID == "" {
+		digest := sha256.Sum256(req.RawBody)
+		eventID = fmt.Sprintf("body:%x", digest[:])
+	}
+	projectID := webhook.Payload.Project.ID
+	if projectID == "" {
+		projectID = webhook.Payload.ProjectID
+	}
+	evidence, _ := json.Marshal(map[string]string{
+		"url":           webhook.Payload.Deployment.URL,
+		"inspect_url":   webhook.Payload.Links.Deployment,
+		"project_id":    projectID,
+		"target":        webhook.Payload.Target,
+		"ready_state":   webhook.Payload.Deployment.ReadyState,
+		"error_code":    webhook.Payload.Deployment.ErrorCode,
+		"error_message": core.RedactEvidenceText(webhook.Payload.Deployment.ErrorMessage),
+	})
+	return core.ProviderEvent{
+		ProviderEventID:     eventID,
+		ProviderEventType:   webhook.Type,
+		ProviderOperationID: operationID,
+		ObservedStatus:      status,
+		Evidence:            evidence,
+		RawPayload:          append(json.RawMessage(nil), req.RawBody...),
+	}, nil
 }
 
 func (p *VercelProvider) doJSON(ctx context.Context, method, endpoint, token, query string, body any, out any) error {

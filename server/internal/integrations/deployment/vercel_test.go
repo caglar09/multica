@@ -2,7 +2,11 @@ package deployment
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -93,5 +97,125 @@ func TestVercelProviderCreateRequiresConfirmationAndValidConfig(t *testing.T) {
 	})
 	if err != nil || target.ExternalID != "prj_new" || !createCalled {
 		t.Fatalf("created target=%+v err=%v called=%v", target, err, createCalled)
+	}
+}
+
+func TestVercelProviderTriggersGitDeploymentWithExplicitRevision(t *testing.T) {
+	var request map[string]any
+	var query url.Values
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v13/deployments" {
+			t.Fatalf("request = %s %s", r.Method, r.URL.Path)
+		}
+		query = r.URL.Query()
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Fatalf("authorization = %q", r.Header.Get("Authorization"))
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Fatal(err)
+		}
+		json.NewEncoder(w).Encode(map[string]any{
+			"id": "dpl_1", "readyState": "QUEUED", "url": "preview.example.test",
+		})
+	}))
+	defer server.Close()
+
+	provider := NewVercelProvider(server.URL)
+	remote, err := provider.TriggerDeployment(context.Background(), core.DeploymentRequest{
+		Environment: "production", CommitSHA: "abc123", Branch: "release/1",
+		ExternalTarget: core.RemoteTarget{
+			ExternalID: "prj_1", Name: "web", DefaultBranch: "main",
+			Metadata: json.RawMessage(`{"repository":"acme/web","repository_type":"github","team_id":"team_1"}`),
+		},
+		Credentials: core.ConnectionCredentials{RawSecret: []byte("test-token")},
+	})
+	if err != nil {
+		t.Fatalf("TriggerDeployment: %v", err)
+	}
+	if remote.ProviderOperationID != "dpl_1" || remote.NormalizedStatus != core.StatusQueued {
+		t.Fatalf("remote operation = %+v", remote)
+	}
+	if query.Get("teamId") != "team_1" || query.Get("forceNew") != "1" {
+		t.Fatalf("query = %v", query)
+	}
+	if request["project"] != "prj_1" || request["target"] != "production" {
+		t.Fatalf("request = %#v", request)
+	}
+	gitSource := request["gitSource"].(map[string]any)
+	if gitSource["type"] != "github" || gitSource["repo"] != "acme/web" || gitSource["ref"] != "release/1" || gitSource["sha"] != "abc123" {
+		t.Fatalf("gitSource = %#v", gitSource)
+	}
+}
+
+func TestVercelProviderGetsAndMapsDeploymentStatus(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v13/deployments/dpl_1" {
+			t.Fatalf("request = %s %s", r.Method, r.URL.Path)
+		}
+		if r.URL.Query().Get("teamId") != "team_1" {
+			t.Fatalf("query = %v", r.URL.Query())
+		}
+		json.NewEncoder(w).Encode(map[string]any{
+			"id": "dpl_1", "readyState": "ERROR", "errorMessage": "token=leak",
+			"url": "failed.example.test", "inspectorUrl": "https://vercel.com/deployments/dpl_1",
+		})
+	}))
+	defer server.Close()
+
+	remote, err := NewVercelProvider(server.URL).GetOperation(context.Background(), core.OperationLookup{
+		ProviderOperationID: "dpl_1",
+		ExternalTarget:      core.RemoteTarget{Metadata: json.RawMessage(`{"team_id":"team_1"}`)},
+		Credentials:         core.ConnectionCredentials{RawSecret: []byte("test-token")},
+	})
+	if err != nil {
+		t.Fatalf("GetOperation: %v", err)
+	}
+	if remote.NormalizedStatus != core.StatusFailed || remote.DeploymentURL != "failed.example.test" || remote.InspectURL == "" {
+		t.Fatalf("remote operation = %+v", remote)
+	}
+	if strings.Contains(remote.ErrorMessage, "leak") || !strings.Contains(remote.ErrorMessage, "[REDACTED]") {
+		t.Fatalf("error message was not redacted: %q", remote.ErrorMessage)
+	}
+}
+
+func TestVercelProviderVerifiesAndMapsWebhookEvents(t *testing.T) {
+	secret := "webhook-secret"
+	for _, test := range []struct {
+		typeName string
+		status   core.OperationStatus
+	}{
+		{typeName: "deployment.created", status: core.StatusQueued},
+		{typeName: "deployment.building", status: core.StatusBuilding},
+		{typeName: "deployment.ready", status: core.StatusReady},
+		{typeName: "deployment.error", status: core.StatusFailed},
+		{typeName: "deployment.canceled", status: core.StatusCancelled},
+	} {
+		t.Run(test.typeName, func(t *testing.T) {
+			body, _ := json.Marshal(map[string]any{
+				"id":      "evt_" + test.typeName,
+				"type":    test.typeName,
+				"payload": map[string]any{"deployment": map[string]any{"id": "dpl_1", "url": "preview.example.test"}},
+			})
+			mac := hmac.New(sha1.New, []byte(secret))
+			_, _ = mac.Write(body)
+			event, err := NewVercelProvider("").ParseWebhook(context.Background(), core.WebhookRequest{
+				RawBody: body, SigningSecret: []byte(secret),
+				Headers: map[string][]string{"X-Vercel-Signature": {hex.EncodeToString(mac.Sum(nil))}},
+			})
+			if err != nil {
+				t.Fatalf("ParseWebhook: %v", err)
+			}
+			if event.ProviderOperationID != "dpl_1" || event.ObservedStatus != test.status {
+				t.Fatalf("event = %+v", event)
+			}
+		})
+	}
+
+	body := []byte(`{"id":"evt-1","type":"deployment.ready","payload":{"deployment":{"id":"dpl_1"}}}`)
+	_, err := NewVercelProvider("").ParseWebhook(context.Background(), core.WebhookRequest{
+		RawBody: body, SigningSecret: []byte(secret), Headers: map[string][]string{"x-vercel-signature": {"bad"}},
+	})
+	if !errors.Is(err, core.ErrWebhookSignatureInvalid) {
+		t.Fatalf("invalid signature error = %v", err)
 	}
 }
