@@ -430,6 +430,47 @@ func (q *Queries) GetDeploymentOperationByKey(ctx context.Context, arg GetDeploy
 	return i, err
 }
 
+const getDeploymentOperationByProviderOperation = `-- name: GetDeploymentOperationByProviderOperation :one
+SELECT o.id, o.workspace_id, o.target_id, o.action, o.idempotency_key, o.status, o.attempt_count, o.max_attempts, o.next_attempt_at, o.lease_owner, o.lease_expires_at, o.provider_operation_id, o.request, o.evidence, o.last_error, o.revision, o.created_at, o.updated_at, o.source_revision, o.environment, o.operation_kind, o.approval_reference FROM deployment_operation o
+JOIN deployment_target t ON t.id = o.target_id AND t.workspace_id = o.workspace_id
+WHERE o.workspace_id = $1 AND o.provider_operation_id = $2
+`
+
+type GetDeploymentOperationByProviderOperationParams struct {
+	WorkspaceID         pgtype.UUID `json:"workspace_id"`
+	ProviderOperationID pgtype.Text `json:"provider_operation_id"`
+}
+
+func (q *Queries) GetDeploymentOperationByProviderOperation(ctx context.Context, arg GetDeploymentOperationByProviderOperationParams) (DeploymentOperation, error) {
+	row := q.db.QueryRow(ctx, getDeploymentOperationByProviderOperation, arg.WorkspaceID, arg.ProviderOperationID)
+	var i DeploymentOperation
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.TargetID,
+		&i.Action,
+		&i.IdempotencyKey,
+		&i.Status,
+		&i.AttemptCount,
+		&i.MaxAttempts,
+		&i.NextAttemptAt,
+		&i.LeaseOwner,
+		&i.LeaseExpiresAt,
+		&i.ProviderOperationID,
+		&i.Request,
+		&i.Evidence,
+		&i.LastError,
+		&i.Revision,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SourceRevision,
+		&i.Environment,
+		&i.OperationKind,
+		&i.ApprovalReference,
+	)
+	return i, err
+}
+
 const getDeploymentProviderConnection = `-- name: GetDeploymentProviderConnection :one
 SELECT id, workspace_id, provider, name, secret_ref, config, enabled, created_at, updated_at FROM deployment_provider_connection WHERE workspace_id = $1 AND id = $2
 `
@@ -632,6 +673,55 @@ func (q *Queries) ListDeploymentTargets(ctx context.Context, workspaceID pgtype.
 			&i.Config,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listNonTerminalDeploymentOperations = `-- name: ListNonTerminalDeploymentOperations :many
+SELECT id, workspace_id, target_id, action, idempotency_key, status, attempt_count, max_attempts, next_attempt_at, lease_owner, lease_expires_at, provider_operation_id, request, evidence, last_error, revision, created_at, updated_at, source_revision, environment, operation_kind, approval_reference FROM deployment_operation
+WHERE workspace_id = $1
+  AND status NOT IN ('ready', 'succeeded', 'failed', 'cancelled', 'canceled')
+`
+
+func (q *Queries) ListNonTerminalDeploymentOperations(ctx context.Context, workspaceID pgtype.UUID) ([]DeploymentOperation, error) {
+	rows, err := q.db.Query(ctx, listNonTerminalDeploymentOperations, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DeploymentOperation{}
+	for rows.Next() {
+		var i DeploymentOperation
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.TargetID,
+			&i.Action,
+			&i.IdempotencyKey,
+			&i.Status,
+			&i.AttemptCount,
+			&i.MaxAttempts,
+			&i.NextAttemptAt,
+			&i.LeaseOwner,
+			&i.LeaseExpiresAt,
+			&i.ProviderOperationID,
+			&i.Request,
+			&i.Evidence,
+			&i.LastError,
+			&i.Revision,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SourceRevision,
+			&i.Environment,
+			&i.OperationKind,
+			&i.ApprovalReference,
 		); err != nil {
 			return nil, err
 		}

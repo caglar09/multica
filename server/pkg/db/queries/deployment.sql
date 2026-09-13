@@ -60,6 +60,16 @@ WHERE workspace_id = $1 AND target_id = $2 AND source_revision = $3
 -- name: GetDeploymentOperationByKey :one
 SELECT * FROM deployment_operation WHERE workspace_id = $1 AND idempotency_key = $2;
 
+-- name: GetDeploymentOperationByProviderOperation :one
+SELECT o.* FROM deployment_operation o
+JOIN deployment_target t ON t.id = o.target_id AND t.workspace_id = o.workspace_id
+WHERE o.workspace_id = $1 AND o.provider_operation_id = $2;
+
+-- name: ListNonTerminalDeploymentOperations :many
+SELECT * FROM deployment_operation
+WHERE workspace_id = $1
+  AND status NOT IN ('ready', 'succeeded', 'failed', 'cancelled', 'canceled');
+
 -- name: ListDeploymentOperations :many
 SELECT * FROM deployment_operation WHERE workspace_id = $1 AND target_id = $2 ORDER BY created_at DESC;
 

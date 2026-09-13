@@ -150,6 +150,25 @@ func (r *PostgresRepository) GetOperation(ctx context.Context, workspaceID, id s
 	return mapOperation(row), mapQueryError(err)
 }
 
+func (r *PostgresRepository) GetOperationByProviderOperation(ctx context.Context, workspaceID, providerOperationID string) (Operation, error) {
+	row, err := r.queries.GetDeploymentOperationByProviderOperation(ctx, db.GetDeploymentOperationByProviderOperationParams{
+		WorkspaceID: parseID(workspaceID), ProviderOperationID: pgText(&providerOperationID),
+	})
+	return mapOperation(row), mapQueryError(err)
+}
+
+func (r *PostgresRepository) ListNonTerminalOperations(ctx context.Context, workspaceID string) ([]Operation, error) {
+	rows, err := r.queries.ListNonTerminalDeploymentOperations(ctx, parseID(workspaceID))
+	if err != nil {
+		return nil, mapQueryError(err)
+	}
+	out := make([]Operation, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, mapOperation(row))
+	}
+	return out, nil
+}
+
 func (r *PostgresRepository) UpdateOperation(ctx context.Context, next Operation, expectedRevision int64) (Operation, error) {
 	current, err := r.GetOperation(ctx, next.WorkspaceID.String(), next.ID.String())
 	if err != nil {
