@@ -25,16 +25,22 @@ type TransitionResult struct {
 // StatusRank returns the monotonic lifecycle rank of a status to detect out-of-order arrivals.
 func StatusRank(s OperationStatus) int {
 	switch s {
-	case StatusQueued:
+	case StatusPending:
 		return 10
+	case StatusQueued:
+		return 20
+	case StatusBuilding:
+		return 30
+	case StatusDeploying:
+		return 40
+	case StatusReady, StatusSucceeded, StatusFailed, StatusCanceled, StatusCancelled:
+		return 100
 	case StatusRetryWait:
 		return 15
 	case StatusDispatching:
-		return 20
+		return 25
 	case StatusRunning:
-		return 30
-	case StatusSucceeded, StatusFailed, StatusCanceled:
-		return 100
+		return 35
 	default:
 		return 0
 	}
@@ -47,15 +53,21 @@ func CanTransition(from, to OperationStatus) bool {
 	}
 
 	switch from {
+	case StatusPending:
+		return to == StatusQueued || to == StatusFailed || to == StatusCancelled
 	case StatusQueued:
-		return to == StatusDispatching || to == StatusCanceled
+		return to == StatusBuilding || to == StatusDispatching || to == StatusCanceled || to == StatusCancelled
+	case StatusBuilding:
+		return to == StatusDeploying || to == StatusFailed || to == StatusCancelled
+	case StatusDeploying:
+		return to == StatusReady || to == StatusFailed || to == StatusCancelled
 	case StatusDispatching:
 		return to == StatusRunning || to == StatusRetryWait || to == StatusFailed || to == StatusCanceled
 	case StatusRunning:
 		return to == StatusSucceeded || to == StatusRetryWait || to == StatusFailed || to == StatusCanceled
 	case StatusRetryWait:
 		return to == StatusDispatching || to == StatusCanceled
-	case StatusSucceeded, StatusFailed, StatusCanceled:
+	case StatusReady, StatusSucceeded, StatusFailed, StatusCanceled, StatusCancelled:
 		return false
 	default:
 		return false

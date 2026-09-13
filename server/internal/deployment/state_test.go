@@ -39,15 +39,29 @@ func TestCanTransition(t *testing.T) {
 func TestTerminalStatuses(t *testing.T) {
 	t.Parallel()
 
-	for _, status := range []OperationStatus{StatusSucceeded, StatusFailed, StatusCanceled} {
+	for _, status := range []OperationStatus{StatusReady, StatusSucceeded, StatusFailed, StatusCanceled, StatusCancelled} {
 		if !status.IsTerminal() {
 			t.Fatalf("%q must be terminal", status)
 		}
 	}
-	for _, status := range []OperationStatus{StatusQueued, StatusDispatching, StatusRunning, StatusRetryWait} {
+	for _, status := range []OperationStatus{StatusPending, StatusQueued, StatusBuilding, StatusDeploying, StatusDispatching, StatusRunning, StatusRetryWait} {
 		if status.IsTerminal() {
 			t.Fatalf("%q must be non-terminal", status)
 		}
+	}
+}
+
+func TestNormalizedLifecycle(t *testing.T) {
+	t.Parallel()
+
+	steps := []OperationStatus{StatusPending, StatusQueued, StatusBuilding, StatusDeploying, StatusReady}
+	for i := 1; i < len(steps); i++ {
+		if !CanTransition(steps[i-1], steps[i]) {
+			t.Fatalf("normalized transition %q -> %q should be allowed", steps[i-1], steps[i])
+		}
+	}
+	if got := EvaluateTransition(StatusReady, StatusDeploying); got.Action != ActionRejectTerminalRegression {
+		t.Fatalf("ready regression action = %q, want %q", got.Action, ActionRejectTerminalRegression)
 	}
 }
 
@@ -72,12 +86,12 @@ func TestEvaluateTransition(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name          string
-		current       OperationStatus
-		observed      OperationStatus
-		wantAllowed   bool
-		wantAction    TransitionAction
-		wantTarget    OperationStatus
+		name        string
+		current     OperationStatus
+		observed    OperationStatus
+		wantAllowed bool
+		wantAction  TransitionAction
+		wantTarget  OperationStatus
 	}{
 		// Valid progressive transitions
 		{

@@ -10,7 +10,15 @@ import (
 type OperationStatus string
 
 const (
-	StatusQueued      OperationStatus = "queued"
+	StatusPending   OperationStatus = "pending"
+	StatusQueued    OperationStatus = "queued"
+	StatusBuilding  OperationStatus = "building"
+	StatusDeploying OperationStatus = "deploying"
+	StatusReady     OperationStatus = "ready"
+	StatusCancelled OperationStatus = "cancelled"
+
+	// These values are retained for rows written by the first deployment-core
+	// migration. New operations use the normalized values above.
 	StatusDispatching OperationStatus = "dispatching"
 	StatusRunning     OperationStatus = "running"
 	StatusRetryWait   OperationStatus = "retry_wait"
@@ -21,7 +29,7 @@ const (
 
 func (s OperationStatus) IsTerminal() bool {
 	switch s {
-	case StatusSucceeded, StatusFailed, StatusCanceled:
+	case StatusReady, StatusSucceeded, StatusFailed, StatusCanceled, StatusCancelled:
 		return true
 	default:
 		return false
@@ -58,6 +66,10 @@ type Operation struct {
 	TargetID            uuid.UUID
 	Action              string
 	IdempotencyKey      string
+	SourceRevision      string
+	Environment         string
+	OperationKind       string
+	ApprovalReference   string
 	Status              OperationStatus
 	AttemptCount        int32
 	MaxAttempts         int32
@@ -77,6 +89,7 @@ type Event struct {
 	ID              uuid.UUID
 	WorkspaceID     uuid.UUID
 	OperationID     uuid.UUID
+	Provider        string
 	ProviderEventID *string
 	DedupeKey       string
 	Kind            string
@@ -107,19 +120,42 @@ type CreateTargetInput struct {
 }
 
 type CreateOperationInput struct {
-	ID             uuid.UUID
-	WorkspaceID    uuid.UUID
-	TargetID       uuid.UUID
-	Action         string
-	IdempotencyKey string
-	MaxAttempts    int32
-	Request        json.RawMessage
+	ID                uuid.UUID
+	WorkspaceID       uuid.UUID
+	TargetID          uuid.UUID
+	Action            string
+	IdempotencyKey    string
+	SourceRevision    string
+	Environment       string
+	OperationKind     string
+	ApprovalReference string
+	MaxAttempts       int32
+	Request           json.RawMessage
+}
+
+type UpdateProviderConnectionInput struct {
+	ID          uuid.UUID
+	WorkspaceID uuid.UUID
+	Name        string
+	SecretRef   *string
+	Config      json.RawMessage
+	Enabled     bool
+}
+
+type UpdateTargetInput struct {
+	ID          uuid.UUID
+	WorkspaceID uuid.UUID
+	Name        string
+	Environment string
+	ExternalID  *string
+	Config      json.RawMessage
 }
 
 type AppendEventInput struct {
 	ID              uuid.UUID
 	WorkspaceID     uuid.UUID
 	OperationID     uuid.UUID
+	Provider        string
 	ProviderEventID *string
 	DedupeKey       string
 	Kind            string

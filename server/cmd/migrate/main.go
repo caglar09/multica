@@ -305,6 +305,7 @@ var concurrentIndexCleanups = map[string]string{
 	"466_activity_log_member_assignee_frequency_index":          "idx_activity_log_member_assignee_frequency",
 	"473_deployment_operation_idempotency_idx":                  "idx_deployment_operation_idempotency",
 	"474_deployment_event_dedupe_idx":                           "idx_deployment_event_dedupe",
+	"478_deployment_operation_idempotency_tuple":                "idx_deployment_operation_idempotency_tuple",
 }
 
 // concurrentDownIndexCleanups covers every migration whose down direction

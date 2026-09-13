@@ -612,6 +612,69 @@ type DaemonToken struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
+type DeploymentEvent struct {
+	ID              pgtype.UUID        `json:"id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	OperationID     pgtype.UUID        `json:"operation_id"`
+	Provider        string             `json:"provider"`
+	ProviderEventID pgtype.Text        `json:"provider_event_id"`
+	DedupeKey       string             `json:"dedupe_key"`
+	Kind            string             `json:"kind"`
+	ObservedStatus  pgtype.Text        `json:"observed_status"`
+	Payload         []byte             `json:"payload"`
+	Applied         bool               `json:"applied"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+}
+
+type DeploymentOperation struct {
+	ID                  pgtype.UUID        `json:"id"`
+	WorkspaceID         pgtype.UUID        `json:"workspace_id"`
+	TargetID            pgtype.UUID        `json:"target_id"`
+	Action              string             `json:"action"`
+	IdempotencyKey      string             `json:"idempotency_key"`
+	Status              string             `json:"status"`
+	AttemptCount        int32              `json:"attempt_count"`
+	MaxAttempts         int32              `json:"max_attempts"`
+	NextAttemptAt       pgtype.Timestamptz `json:"next_attempt_at"`
+	LeaseOwner          pgtype.Text        `json:"lease_owner"`
+	LeaseExpiresAt      pgtype.Timestamptz `json:"lease_expires_at"`
+	ProviderOperationID pgtype.Text        `json:"provider_operation_id"`
+	Request             []byte             `json:"request"`
+	Evidence            []byte             `json:"evidence"`
+	LastError           pgtype.Text        `json:"last_error"`
+	Revision            int64              `json:"revision"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+	SourceRevision      string             `json:"source_revision"`
+	Environment         string             `json:"environment"`
+	OperationKind       string             `json:"operation_kind"`
+	ApprovalReference   string             `json:"approval_reference"`
+}
+
+type DeploymentProviderConnection struct {
+	ID          pgtype.UUID        `json:"id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Provider    string             `json:"provider"`
+	Name        string             `json:"name"`
+	SecretRef   pgtype.Text        `json:"secret_ref"`
+	Config      []byte             `json:"config"`
+	Enabled     bool               `json:"enabled"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+}
+
+type DeploymentTarget struct {
+	ID           pgtype.UUID        `json:"id"`
+	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
+	ConnectionID pgtype.UUID        `json:"connection_id"`
+	Name         string             `json:"name"`
+	Environment  string             `json:"environment"`
+	ExternalID   pgtype.Text        `json:"external_id"`
+	Config       []byte             `json:"config"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+}
+
 type DingtalkBotIdentity struct {
 	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
 	InstallationID   pgtype.UUID        `json:"installation_id"`
