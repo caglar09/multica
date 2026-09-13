@@ -1364,6 +1364,11 @@
     "disconnect_confirm_title": "{{provider}} を切断しますか？",
     "disconnect_confirm_desc": "このプロバイダーを切断すると、このワークスペース内の関連付けられたアクティブなデプロイターゲットが無効になります。",
     "toast_disconnected": "プロバイダーが正常に切断されました",
-    "toast_disconnect_failed": "プロバイダーの切断に失敗しました"
+    "toast_disconnect_failed": "プロバイダーの切断に失敗しました",
+    "platform_vercel_desc": "プレビューデプロイ、本番ロールアウト、即時ブランチ昇格。",
+    "platform_render_desc": "ネイティブ Web サービス、バックグラウンドワーカー、PostgreSQL データベース。",
+    "platform_railway_desc": "即座のアプリケーションデプロイと一時ステージング環境。",
+    "platform_heroku_desc": "マネージドコンテナランタイム、アドオン、dyno スケーリング。",
+    "default_provider_name": "プロバイダー"
   }
 }

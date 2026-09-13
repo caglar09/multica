@@ -67,7 +67,9 @@ export function DeploymentDetailCard({
   const environment =
     operation.request.environment || target?.environment || "preview";
   const targetName =
-    operation.request.target_name || target?.name || "Deployment Target";
+    operation.request.target_name ||
+    target?.name ||
+    t(($) => $.deployments.default_target_name);
 
   // Effective capabilities (fallback to DEFAULT_VERCEL_CAPABILITIES)
   const effectiveCapabilities: CapabilitySet =

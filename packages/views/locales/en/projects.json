@@ -253,6 +253,10 @@
     "recipe_selected": "Selected",
     "target_env_suffix": "({{env}})",
     "operation_id": "Operation ID",
-    "rollback_to_revision": "Rollback To Revision"
+    "rollback_to_revision": "Rollback To Revision",
+    "default_target_name": "Deployment Target",
+    "default_prod_target_name": "Production Target",
+    "default_project_name": "Deployment Project",
+    "default_provider_name": "Vercel"
   }
 }

@@ -51,7 +51,7 @@ export function DisconnectProviderConfirmDialog({
     connection.name ||
     (typeof connection.provider === "string"
       ? connection.provider.toUpperCase()
-      : "Provider");
+      : t(($) => $.deployment_providers.default_provider_name));
 
   return (
     <Dialog

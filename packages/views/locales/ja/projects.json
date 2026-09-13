@@ -251,6 +251,10 @@
     "rollback_confirm_checkbox": "本番トラフィックをこの以前のデプロイにロールバックすることを確認します。",
     "target_env_suffix": "({{env}})",
     "operation_id": "操作 ID",
-    "rollback_to_revision": "リビジョンにロールバック"
+    "rollback_to_revision": "リビジョンにロールバック",
+    "default_target_name": "デプロイターゲット",
+    "default_prod_target_name": "本番ターゲット",
+    "default_project_name": "デプロイプロジェクト",
+    "default_provider_name": "Vercel"
   }
 }

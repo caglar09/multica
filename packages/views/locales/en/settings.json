@@ -1371,6 +1371,11 @@
     "disconnect_confirm_title": "Disconnect {{provider}}?",
     "disconnect_confirm_desc": "Disconnecting this provider will disable active deployment targets associated with it in this workspace.",
     "toast_disconnected": "Provider disconnected successfully",
-    "toast_disconnect_failed": "Failed to disconnect provider"
+    "toast_disconnect_failed": "Failed to disconnect provider",
+    "platform_vercel_desc": "Preview deployments, production rollouts, and instant branch promotion.",
+    "platform_render_desc": "Native web services, background workers, and PostgreSQL databases.",
+    "platform_railway_desc": "Instant application deployment and ephemeral staging environments.",
+    "platform_heroku_desc": "Managed container runtime, add-ons, and dyno scaling.",
+    "default_provider_name": "Provider"
   }
 }

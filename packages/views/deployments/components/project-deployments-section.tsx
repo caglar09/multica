@@ -232,7 +232,9 @@ export function ProjectDeploymentsSection({
                       </div>
 
                       <span className="text-xs text-muted-foreground font-mono">
-                        {target.config?.project_name || "Vercel Project"}
+                        {target.config?.project_name ||
+                          target.name ||
+                          t(($) => $.deployments.default_project_name)}
                         {target.config?.framework
                           ? ` • ${target.config.framework}`
                           : ""}
@@ -337,7 +339,7 @@ export function ProjectDeploymentsSection({
             if (!open) setConfirmTarget(null);
           }}
           targetName={confirmTarget.name}
-          providerName="Vercel"
+          providerName={t(($) => $.deployments.default_provider_name)}
           teamSlug={confirmTarget.config?.team_slug}
           commitSha={currentCommitSha}
           gitRef={currentGitRef}

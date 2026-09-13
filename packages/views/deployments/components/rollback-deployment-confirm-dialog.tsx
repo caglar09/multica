@@ -41,11 +41,17 @@ export function RollbackDeploymentConfirmDialog({
   onOpenChange,
   targetOperation,
   target,
-  targetName = target?.name || "Production Target",
-  providerName = "Vercel",
+  targetName: targetNameProp,
+  providerName: providerNameProp,
   onConfirm,
 }: RollbackDeploymentConfirmDialogProps) {
   const { t } = useT("projects");
+  const targetName =
+    targetNameProp ||
+    target?.name ||
+    t(($) => $.deployments.default_prod_target_name);
+  const providerName =
+    providerNameProp || t(($) => $.deployments.default_provider_name);
   const [confirmedCheckbox, setConfirmedCheckbox] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 

@@ -20,9 +20,8 @@ import { useT } from "../../i18n";
 import { SettingsCard, SettingsSection, SettingsTab } from "./settings-layout";
 
 interface AvailableProvider {
-  id: string;
+  id: "vercel" | "render" | "railway" | "heroku";
   name: string;
-  description: string;
   docsUrl: string;
   available: boolean;
 }
@@ -31,31 +30,24 @@ const AVAILABLE_PROVIDERS: AvailableProvider[] = [
   {
     id: "vercel",
     name: "Vercel",
-    description:
-      "Preview deployments, production rollouts, and instant branch promotion.",
     docsUrl: "https://vercel.com/docs",
     available: true,
   },
   {
     id: "render",
     name: "Render",
-    description:
-      "Native web services, background workers, and PostgreSQL databases.",
     docsUrl: "https://render.com/docs",
     available: true,
   },
   {
     id: "railway",
     name: "Railway",
-    description:
-      "Instant application deployment and ephemeral staging environments.",
     docsUrl: "https://docs.railway.app",
     available: true,
   },
   {
     id: "heroku",
     name: "Heroku",
-    description: "Managed container runtime, add-ons, and dyno scaling.",
     docsUrl: "https://devcenter.heroku.com",
     available: false,
   },
@@ -93,6 +85,19 @@ export function DeploymentProvidersTab() {
     return targets.filter((tgt) => tgt.connection_id === connId).length;
   };
 
+  const getPlatformDescription = (id: AvailableProvider["id"]) => {
+    switch (id) {
+      case "vercel":
+        return t(($) => $.deployment_providers.platform_vercel_desc);
+      case "render":
+        return t(($) => $.deployment_providers.platform_render_desc);
+      case "railway":
+        return t(($) => $.deployment_providers.platform_railway_desc);
+      case "heroku":
+        return t(($) => $.deployment_providers.platform_heroku_desc);
+    }
+  };
+
   return (
     <SettingsTab
       title={t(($) => $.deployment_providers.title)}
@@ -111,12 +116,10 @@ export function DeploymentProvidersTab() {
             >
               <Server className="mb-2 size-8 text-muted-foreground" />
               <p className="text-sm font-medium text-foreground">
-                {t(($) => $.deployment_providers?.no_connections) ??
-                  "No deployment providers connected"}
+                {t(($) => $.deployment_providers.no_connections)}
               </p>
               <p className="mt-1 text-xs text-muted-foreground max-w-sm">
-                {t(($) => $.deployment_providers?.empty_hint) ??
-                  "Connect a provider like Vercel to enable automated and manual deployments directly from Multica."}
+                {t(($) => $.deployment_providers.empty_hint)}
               </p>
             </div>
           </SettingsCard>
@@ -157,14 +160,14 @@ export function DeploymentProvidersTab() {
                             <CheckCircle2 className="mr-1 size-3 text-emerald-600 dark:text-emerald-400" />
                             <span>
                               {isEnabled
-                                ? (t(
+                                ? t(
                                     ($) =>
-                                      $.deployment_providers?.status_connected,
-                                  ) ?? "Connected")
-                                : (t(
+                                      $.deployment_providers.status_connected,
+                                  )
+                                : t(
                                     ($) =>
-                                      $.deployment_providers?.status_inactive,
-                                  ) ?? "Inactive")}
+                                      $.deployment_providers.status_inactive,
+                                  )}
                             </span>
                           </Badge>
                         </div>
@@ -262,7 +265,7 @@ export function DeploymentProvidersTab() {
                     )}
                   </div>
                   <p className="text-xs text-muted-foreground leading-relaxed">
-                    {provider.description}
+                    {getPlatformDescription(provider.id)}
                   </p>
                 </div>
 

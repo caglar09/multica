@@ -1364,6 +1364,11 @@
     "disconnect_confirm_title": "断开 {{provider}} 的连接？",
     "disconnect_confirm_desc": "断开此提供商将禁用此工作区中与之关联的活动部署目标。",
     "toast_disconnected": "提供商断开连接成功",
-    "toast_disconnect_failed": "断开提供商连接失败"
+    "toast_disconnect_failed": "断开提供商连接失败",
+    "platform_vercel_desc": "预览部署、生产发布与即时分支提升。",
+    "platform_render_desc": "原生 Web 服务、后台工作线程与 PostgreSQL 数据库。",
+    "platform_railway_desc": "即时应用部署与临时预发环境。",
+    "platform_heroku_desc": "托管容器运行时、加载项与 dyno 扩缩容。",
+    "default_provider_name": "提供商"
   }
 }

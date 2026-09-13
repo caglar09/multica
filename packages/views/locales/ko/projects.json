@@ -251,6 +251,10 @@
     "rollback_confirm_checkbox": "실제 프로덕션 트래픽을 이 이전 배포로 롤백함을 확인합니다.",
     "target_env_suffix": "({{env}})",
     "operation_id": "작업 ID",
-    "rollback_to_revision": "리비전으로 롤백"
+    "rollback_to_revision": "리비전으로 롤백",
+    "default_target_name": "배포 타깃",
+    "default_prod_target_name": "프로덕션 타깃",
+    "default_project_name": "배포 프로젝트",
+    "default_provider_name": "Vercel"
   }
 }
