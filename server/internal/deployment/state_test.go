@@ -50,3 +50,211 @@ func TestTerminalStatuses(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusRank(t *testing.T) {
+	t.Parallel()
+
+	if StatusRank(StatusQueued) >= StatusRank(StatusDispatching) {
+		t.Fatalf("queued rank must be less than dispatching")
+	}
+	if StatusRank(StatusDispatching) >= StatusRank(StatusRunning) {
+		t.Fatalf("dispatching rank must be less than running")
+	}
+	if StatusRank(StatusRunning) >= StatusRank(StatusSucceeded) {
+		t.Fatalf("running rank must be less than succeeded")
+	}
+	if StatusRank(StatusSucceeded) != StatusRank(StatusFailed) || StatusRank(StatusFailed) != StatusRank(StatusCanceled) {
+		t.Fatalf("all terminal statuses must share maximum rank")
+	}
+}
+
+func TestEvaluateTransition(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name          string
+		current       OperationStatus
+		observed      OperationStatus
+		wantAllowed   bool
+		wantAction    TransitionAction
+		wantTarget    OperationStatus
+	}{
+		// Valid progressive transitions
+		{
+			name:        "queued to dispatching",
+			current:     StatusQueued,
+			observed:    StatusDispatching,
+			wantAllowed: true,
+			wantAction:  ActionApply,
+			wantTarget:  StatusDispatching,
+		},
+		{
+			name:        "dispatching to running",
+			current:     StatusDispatching,
+			observed:    StatusRunning,
+			wantAllowed: true,
+			wantAction:  ActionApply,
+			wantTarget:  StatusRunning,
+		},
+		{
+			name:        "running to succeeded",
+			current:     StatusRunning,
+			observed:    StatusSucceeded,
+			wantAllowed: true,
+			wantAction:  ActionApply,
+			wantTarget:  StatusSucceeded,
+		},
+		{
+			name:        "running to failed",
+			current:     StatusRunning,
+			observed:    StatusFailed,
+			wantAllowed: true,
+			wantAction:  ActionApply,
+			wantTarget:  StatusFailed,
+		},
+		{
+			name:        "running to retry_wait",
+			current:     StatusRunning,
+			observed:    StatusRetryWait,
+			wantAllowed: true,
+			wantAction:  ActionApply,
+			wantTarget:  StatusRetryWait,
+		},
+		{
+			name:        "retry_wait to dispatching",
+			current:     StatusRetryWait,
+			observed:    StatusDispatching,
+			wantAllowed: true,
+			wantAction:  ActionApply,
+			wantTarget:  StatusDispatching,
+		},
+		{
+			name:        "queued to canceled",
+			current:     StatusQueued,
+			observed:    StatusCanceled,
+			wantAllowed: true,
+			wantAction:  ActionApply,
+			wantTarget:  StatusCanceled,
+		},
+
+		// Terminal state immutability
+		{
+			name:        "succeeded rejects regression to running",
+			current:     StatusSucceeded,
+			observed:    StatusRunning,
+			wantAllowed: false,
+			wantAction:  ActionRejectTerminalRegression,
+			wantTarget:  StatusSucceeded,
+		},
+		{
+			name:        "succeeded rejects mutation to failed",
+			current:     StatusSucceeded,
+			observed:    StatusFailed,
+			wantAllowed: false,
+			wantAction:  ActionRejectTerminalRegression,
+			wantTarget:  StatusSucceeded,
+		},
+		{
+			name:        "failed rejects regression to running",
+			current:     StatusFailed,
+			observed:    StatusRunning,
+			wantAllowed: false,
+			wantAction:  ActionRejectTerminalRegression,
+			wantTarget:  StatusFailed,
+		},
+		{
+			name:        "canceled rejects regression to dispatching",
+			current:     StatusCanceled,
+			observed:    StatusDispatching,
+			wantAllowed: false,
+			wantAction:  ActionRejectTerminalRegression,
+			wantTarget:  StatusCanceled,
+		},
+
+		// Out-of-order webhook delivery handling
+		{
+			name:        "running ignores delayed dispatching webhook",
+			current:     StatusRunning,
+			observed:    StatusDispatching,
+			wantAllowed: false,
+			wantAction:  ActionIgnoreOutOfOrder,
+			wantTarget:  StatusRunning,
+		},
+		{
+			name:        "running ignores delayed queued webhook",
+			current:     StatusRunning,
+			observed:    StatusQueued,
+			wantAllowed: false,
+			wantAction:  ActionIgnoreOutOfOrder,
+			wantTarget:  StatusRunning,
+		},
+		{
+			name:        "dispatching ignores delayed queued webhook",
+			current:     StatusDispatching,
+			observed:    StatusQueued,
+			wantAllowed: false,
+			wantAction:  ActionIgnoreOutOfOrder,
+			wantTarget:  StatusDispatching,
+		},
+
+		// Idempotent duplicate delivery
+		{
+			name:        "running ignores identical running observation",
+			current:     StatusRunning,
+			observed:    StatusRunning,
+			wantAllowed: false,
+			wantAction:  ActionIgnoreIdempotent,
+			wantTarget:  StatusRunning,
+		},
+		{
+			name:        "succeeded ignores identical succeeded observation",
+			current:     StatusSucceeded,
+			observed:    StatusSucceeded,
+			wantAllowed: false,
+			wantAction:  ActionIgnoreIdempotent,
+			wantTarget:  StatusSucceeded,
+		},
+		{
+			name:        "queued ignores identical queued observation",
+			current:     StatusQueued,
+			observed:    StatusQueued,
+			wantAllowed: false,
+			wantAction:  ActionIgnoreIdempotent,
+			wantTarget:  StatusQueued,
+		},
+
+		// Illegal state jumps
+		{
+			name:        "queued cannot skip straight to succeeded",
+			current:     StatusQueued,
+			observed:    StatusSucceeded,
+			wantAllowed: false,
+			wantAction:  ActionRejectIllegal,
+			wantTarget:  StatusQueued,
+		},
+		{
+			name:        "retry_wait cannot jump to succeeded",
+			current:     StatusRetryWait,
+			observed:    StatusSucceeded,
+			wantAllowed: false,
+			wantAction:  ActionRejectIllegal,
+			wantTarget:  StatusRetryWait,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			res := EvaluateTransition(tt.current, tt.observed)
+			if res.Allowed != tt.wantAllowed {
+				t.Fatalf("EvaluateTransition(%q, %q).Allowed = %v, want %v", tt.current, tt.observed, res.Allowed, tt.wantAllowed)
+			}
+			if res.Action != tt.wantAction {
+				t.Fatalf("EvaluateTransition(%q, %q).Action = %q, want %q", tt.current, tt.observed, res.Action, tt.wantAction)
+			}
+			if res.TargetStatus != tt.wantTarget {
+				t.Fatalf("EvaluateTransition(%q, %q).TargetStatus = %q, want %q", tt.current, tt.observed, res.TargetStatus, tt.wantTarget)
+			}
+		})
+	}
+}

@@ -125,7 +125,7 @@ export function ProjectDeploymentsSection({
             className="flex flex-col items-center justify-center rounded-lg border border-dashed p-8 text-center"
             data-testid="empty-targets-placeholder"
           >
-            <Server className="mb-2 size-8 text-muted-foreground/60" />
+            <Server className="mb-2 size-8 text-muted-foreground" />
             <p className="text-sm font-medium text-foreground">
               {t(($) => $.deployments.no_targets)}
             </p>
