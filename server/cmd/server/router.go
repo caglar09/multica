@@ -1614,6 +1614,13 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/deployment-targets/{targetId}/operations", h.ListDeploymentOperations)
 					r.Get("/deployment-operations/{operationId}", h.GetDeploymentOperation)
 					r.Post("/deployment-operations/{operationId}/cancel", h.CancelDeployment)
+					r.Post("/deployment-targets", h.CreateDeploymentTarget)
+					r.Put("/deployment-targets/{targetId}", h.UpdateDeploymentTarget)
+					r.Patch("/deployment-targets/{targetId}", h.UpdateDeploymentTarget)
+					r.Delete("/deployment-targets/{targetId}", h.DeleteDeploymentTarget)
+					r.Post("/deployment-targets/{targetId}/deploy", h.TriggerDeployment)
+					r.Post("/deployment-targets/{targetId}/promote", h.PromoteDeployment)
+					r.Post("/deployment-targets/{targetId}/rollback", h.RollbackDeployment)
 					// Installed Plugins are member-visible so a member can
 					// see what is mounted in their workspace and which scopes
 					// it holds; install / configure / remove stay admin-only.
@@ -1718,15 +1725,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 						r.Get("/targets", h.ListDeploymentProviderTargets)
 						r.Post("/targets", h.CreateDeploymentProviderTarget)
 					})
-					// Target writes and lifecycle actions remain under the workspace
-					// authorization boundary and validate the target's connection.
-					r.Post("/deployment-targets", h.CreateDeploymentTarget)
-					r.Put("/deployment-targets/{targetId}", h.UpdateDeploymentTarget)
-					r.Patch("/deployment-targets/{targetId}", h.UpdateDeploymentTarget)
-					r.Delete("/deployment-targets/{targetId}", h.DeleteDeploymentTarget)
-					r.Post("/deployment-targets/{targetId}/deploy", h.TriggerDeployment)
-					r.Post("/deployment-targets/{targetId}/promote", h.PromoteDeployment)
-					r.Post("/deployment-targets/{targetId}/rollback", h.RollbackDeployment)
 				})
 
 				// Lark integration. Every endpoint here only requires

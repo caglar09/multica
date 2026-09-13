@@ -47,8 +47,8 @@ type deploymentConnectionRequest struct {
 	Provider    string          `json:"provider"`
 	Name        string          `json:"name"`
 	Credentials json.RawMessage `json:"credentials"`
-	Token       string          `json:"token"`
-	AccessToken string          `json:"access_token"`
+	Token       json.RawMessage `json:"token"`
+	AccessToken json.RawMessage `json:"access_token"`
 	Config      json.RawMessage `json:"config"`
 	Enabled     *bool           `json:"enabled"`
 }
@@ -273,11 +273,18 @@ func deploymentSecret(req deploymentConnectionRequest) ([]byte, bool) {
 			return append([]byte(nil), req.Credentials...), true
 		}
 	}
-	value := strings.TrimSpace(req.Token)
-	if value == "" {
-		value = strings.TrimSpace(req.AccessToken)
+	for _, raw := range []json.RawMessage{req.Token, req.AccessToken} {
+		if len(raw) == 0 || string(raw) == "null" {
+			continue
+		}
+		var value string
+		if json.Unmarshal(raw, &value) == nil {
+			value = strings.TrimSpace(value)
+			return []byte(value), value != ""
+		}
+		return append([]byte(nil), raw...), true
 	}
-	return []byte(value), value != ""
+	return nil, false
 }
 
 func (h *Handler) ListDeploymentConnections(w http.ResponseWriter, r *http.Request) {
@@ -817,12 +824,17 @@ func (h *Handler) CancelDeployment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load deployment")
 		return
 	}
-	if op.Status.IsTerminal() {
-		writeJSON(w, http.StatusOK, h.deploymentOperationResponse(op))
-		return
-	}
 	target, ok := h.loadDeploymentTarget(w, r, workspaceID, op.TargetID.String())
 	if !ok {
+		return
+	}
+	if target.Environment == "production" {
+		if _, ok := h.requireWorkspaceRole(w, r, workspaceID, "workspace not found", "owner", "admin"); !ok {
+			return
+		}
+	}
+	if op.Status.IsTerminal() {
+		writeJSON(w, http.StatusOK, h.deploymentOperationResponse(op))
 		return
 	}
 	_, p, ok := h.deploymentProviderForTarget(w, r, workspaceID, target)
