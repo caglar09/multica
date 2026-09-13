@@ -13,11 +13,11 @@ import (
 )
 
 var (
-	ErrWebhookSignatureMissing  = errors.New("deployment: webhook signature header missing")
-	ErrWebhookSignatureInvalid  = errors.New("deployment: webhook signature invalid")
-	ErrWebhookSecretEmpty       = errors.New("deployment: webhook secret not configured")
-	ErrWebhookTimestampMissing  = errors.New("deployment: webhook timestamp missing")
-	ErrWebhookTimestampExpired  = errors.New("deployment: webhook timestamp outside valid tolerance window")
+	ErrWebhookSignatureMissing   = errors.New("deployment: webhook signature header missing")
+	ErrWebhookSignatureInvalid   = errors.New("deployment: webhook signature invalid")
+	ErrWebhookSecretEmpty        = errors.New("deployment: webhook secret not configured")
+	ErrWebhookTimestampMissing   = errors.New("deployment: webhook timestamp missing")
+	ErrWebhookTimestampExpired   = errors.New("deployment: webhook timestamp outside valid tolerance window")
 	ErrWebhookTimestampMalformed = errors.New("deployment: webhook timestamp malformed")
 )
 

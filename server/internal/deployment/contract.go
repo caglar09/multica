@@ -10,10 +10,10 @@ import (
 )
 
 var (
-	ErrCapabilityUnsupported   = errors.New("provider capability unsupported")
-	ErrProviderNotFound        = errors.New("deployment provider not found")
-	ErrTerminalStateImmutable  = errors.New("terminal deployment state cannot be modified")
-	ErrOutOfOrderTransition    = errors.New("out-of-order provider event ignored")
+	ErrCapabilityUnsupported  = errors.New("provider capability unsupported")
+	ErrProviderNotFound       = errors.New("deployment provider not found")
+	ErrTerminalStateImmutable = errors.New("terminal deployment state cannot be modified")
+	ErrOutOfOrderTransition   = errors.New("out-of-order provider event ignored")
 )
 
 // CapabilitySet defines the granular feature set supported by a deployment provider.
@@ -86,17 +86,17 @@ type CreateTargetRequest struct {
 
 // DeploymentRequest carries instructions to trigger a source revision deployment.
 type DeploymentRequest struct {
-	WorkspaceID    uuid.UUID       `json:"workspace_id"`
-	OperationID    uuid.UUID       `json:"operation_id"`
-	TargetID       uuid.UUID       `json:"target_id"`
-	ExternalTarget RemoteTarget    `json:"external_target"`
-	IdempotencyKey string          `json:"idempotency_key"`
-	Environment    string          `json:"environment"`
-	CommitSHA      string          `json:"commit_sha"`
-	Branch         string          `json:"branch,omitempty"`
-	CommitMessage  string          `json:"commit_message,omitempty"`
+	WorkspaceID    uuid.UUID             `json:"workspace_id"`
+	OperationID    uuid.UUID             `json:"operation_id"`
+	TargetID       uuid.UUID             `json:"target_id"`
+	ExternalTarget RemoteTarget          `json:"external_target"`
+	IdempotencyKey string                `json:"idempotency_key"`
+	Environment    string                `json:"environment"`
+	CommitSHA      string                `json:"commit_sha"`
+	Branch         string                `json:"branch,omitempty"`
+	CommitMessage  string                `json:"commit_message,omitempty"`
 	Credentials    ConnectionCredentials `json:"-"`
-	Config         json.RawMessage `json:"config,omitempty"`
+	Config         json.RawMessage       `json:"config,omitempty"`
 }
 
 // OperationLookup queries the current status of an external operation.
@@ -126,12 +126,12 @@ type WebhookRequest struct {
 
 // PromotionRequest requests promoting a completed preview deployment to production.
 type PromotionRequest struct {
-	WorkspaceID         uuid.UUID             `json:"workspace_id"`
-	CandidateOperationID uuid.UUID            `json:"candidate_operation_id"`
-	ProviderOperationID string                `json:"provider_operation_id"`
-	ExternalTarget      RemoteTarget          `json:"external_target"`
-	ApprovalReference   string                `json:"approval_reference"`
-	Credentials         ConnectionCredentials `json:"-"`
+	WorkspaceID          uuid.UUID             `json:"workspace_id"`
+	CandidateOperationID uuid.UUID             `json:"candidate_operation_id"`
+	ProviderOperationID  string                `json:"provider_operation_id"`
+	ExternalTarget       RemoteTarget          `json:"external_target"`
+	ApprovalReference    string                `json:"approval_reference"`
+	Credentials          ConnectionCredentials `json:"-"`
 }
 
 // RollbackRequest requests rolling back production traffic to an earlier deployment.
@@ -157,9 +157,9 @@ type LogRequest struct {
 
 // LogResult returns captured build or runtime logs.
 type LogResult struct {
-	Logs      []string  `json:"logs"`
-	NextToken string    `json:"next_token,omitempty"`
-	Completed bool      `json:"completed"`
+	Logs      []string `json:"logs"`
+	NextToken string   `json:"next_token,omitempty"`
+	Completed bool     `json:"completed"`
 }
 
 // RestartRequest requests restarting a deployment runtime or container.
