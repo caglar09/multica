@@ -23,10 +23,12 @@ import (
 	"github.com/multica-ai/multica/server/internal/cloudruntime"
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/dbreader"
+	deploymentcore "github.com/multica-ai/multica/server/internal/deployment"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	composio "github.com/multica-ai/multica/server/internal/integrations/composio"
+	deploymentproviders "github.com/multica-ai/multica/server/internal/integrations/deployment"
 	"github.com/multica-ai/multica/server/internal/integrations/dingtalk"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
@@ -391,6 +393,12 @@ type Handler struct {
 	// error rather than silently storing plaintext. Wired in
 	// cmd/server/router.go after New.
 	VCSSecretBox *secretbox.Box
+	// DeploymentSecretBox seals provider credentials before they enter the
+	// deployment repository. It is nil when deployment credentials are not
+	// configured, which keeps the API fail-closed.
+	DeploymentSecretBox  *secretbox.Box
+	DeploymentRepository deploymentcore.Repository
+	DeploymentProviders  *deploymentproviders.Registry
 	// PluginSurfaceTokens seal short-lived launch claims. Nil disables surface
 	// launches; wired from a domain-separated MULTICA_PLUGIN_SECRET_KEY at boot.
 	PluginSurfaceTokens *secretbox.Box
@@ -463,6 +471,10 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 	// backs auto-titling. A deployment with no MULTICA_LLM_* configuration gets
 	// a disabled client, which turns the feature off rather than failing.
 	taskSvc.QuickActions = llmClient
+	var deploymentRepo deploymentcore.Repository
+	if executor, ok := txStarter.(deploymentcore.DBTX); ok {
+		deploymentRepo = deploymentcore.NewPostgresRepository(executor)
+	}
 	h := &Handler{
 		Queries:                      queries,
 		ReadSelector:                 dbreader.NewPrimaryOnly(queries),
@@ -497,8 +509,10 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 			BaseURL: cfg.CloudURL,
 			Timeout: cfg.CloudTimeout,
 		}),
-		LLM: llmClient,
-		cfg: cfg,
+		LLM:                  llmClient,
+		DeploymentRepository: deploymentRepo,
+		DeploymentProviders:  deploymentproviders.NewRegistry(),
+		cfg:                  cfg,
 	}
 	h.WebhookDeliveryWorker = NewWebhookDeliveryWorker(h)
 	// The default passthrough scheduler reports sweeper-race recoveries so the

@@ -1188,6 +1188,19 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		slog.Info("vcs integration disabled (MULTICA_VCS_SECRET_KEY not set)")
 	}
 
+	// Deployment provider credentials use their own key so rotating deployment
+	// access does not require rotating unrelated integration secrets.
+	if deploymentKey, err := secretbox.LoadKey("MULTICA_DEPLOYMENT_SECRET_KEY"); err == nil {
+		box, err := secretbox.New(deploymentKey)
+		if err != nil {
+			slog.Error("deployment: secretbox.New failed; provider connections disabled", "error", err)
+		} else {
+			h.DeploymentSecretBox = box
+		}
+	} else {
+		slog.Info("deployment provider connections disabled (MULTICA_DEPLOYMENT_SECRET_KEY not set)")
+	}
+
 	// Plugin secrets use a dedicated deployment key. Keeping this separate from
 	// VCS and channel secrets gives operators an isolated rotation and blast
 	// radius; without it, saving a `secret` config field fails closed rather
@@ -1594,6 +1607,13 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// The payload is names and transports only; the stored
 					// entries are write-only.
 					r.Get("/mcp-servers", h.ListWorkspaceMcpServers)
+					// Deployment reads are workspace-member scoped; mutation and
+					// provider credential routes are registered in the admin group.
+					r.Get("/deployment-targets", h.ListDeploymentTargets)
+					r.Get("/deployment-targets/{targetId}", h.GetDeploymentTarget)
+					r.Get("/deployment-targets/{targetId}/operations", h.ListDeploymentOperations)
+					r.Get("/deployment-operations/{operationId}", h.GetDeploymentOperation)
+					r.Post("/deployment-operations/{operationId}/cancel", h.CancelDeployment)
 					// Installed Plugins are member-visible so a member can
 					// see what is mounted in their workspace and which scopes
 					// it holds; install / configure / remove stay admin-only.
@@ -1671,6 +1691,42 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Post("/vcs/connections", h.ConnectVCS)
 					r.Post("/vcs/connections/{connectionId}/rotate-webhook", h.RotateVCSConnectionWebhook)
 					r.Delete("/vcs/connections/{connectionId}", h.DeleteVCSConnection)
+					// Deployment provider connections are admin-only because their
+					// credentials authorize access to external infrastructure.
+					r.Route("/deployment-providers", func(r chi.Router) {
+						r.Route("/connections", func(r chi.Router) {
+							r.Get("/", h.ListDeploymentConnections)
+							r.Post("/", h.CreateDeploymentConnection)
+							r.Route("/{connectionId}", func(r chi.Router) {
+								r.Get("/", h.GetDeploymentConnection)
+								r.Post("/validate", h.ValidateDeploymentConnection)
+								r.Delete("/", h.DeleteDeploymentConnection)
+								r.Get("/projects", h.ListDeploymentProviderTargets)
+								r.Get("/targets", h.ListDeploymentProviderTargets)
+								r.Post("/targets", h.CreateDeploymentProviderTarget)
+							})
+						})
+					})
+					// Keep the shorter connection path used by the deployment client
+					// as a compatibility alias; it has the same admin middleware.
+					r.Get("/deployment-connections", h.ListDeploymentConnections)
+					r.Post("/deployment-connections", h.CreateDeploymentConnection)
+					r.Route("/deployment-connections/{connectionId}", func(r chi.Router) {
+						r.Get("/", h.GetDeploymentConnection)
+						r.Post("/validate", h.ValidateDeploymentConnection)
+						r.Delete("/", h.DeleteDeploymentConnection)
+						r.Get("/targets", h.ListDeploymentProviderTargets)
+						r.Post("/targets", h.CreateDeploymentProviderTarget)
+					})
+					// Target writes and lifecycle actions remain under the workspace
+					// authorization boundary and validate the target's connection.
+					r.Post("/deployment-targets", h.CreateDeploymentTarget)
+					r.Put("/deployment-targets/{targetId}", h.UpdateDeploymentTarget)
+					r.Patch("/deployment-targets/{targetId}", h.UpdateDeploymentTarget)
+					r.Delete("/deployment-targets/{targetId}", h.DeleteDeploymentTarget)
+					r.Post("/deployment-targets/{targetId}/deploy", h.TriggerDeployment)
+					r.Post("/deployment-targets/{targetId}/promote", h.PromoteDeployment)
+					r.Post("/deployment-targets/{targetId}/rollback", h.RollbackDeployment)
 				})
 
 				// Lark integration. Every endpoint here only requires
