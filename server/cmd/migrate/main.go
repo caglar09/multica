@@ -303,6 +303,8 @@ var concurrentIndexCleanups = map[string]string{
 	"460_agent_task_queue_autopilot_run_created_at_index":       "idx_agent_task_queue_autopilot_run_created_at",
 	"465_agent_task_queue_chat_with_session_index":              "idx_agent_task_queue_chat_with_session_created_at",
 	"466_activity_log_member_assignee_frequency_index":          "idx_activity_log_member_assignee_frequency",
+	"473_deployment_operation_idempotency_idx":                  "idx_deployment_operation_idempotency",
+	"474_deployment_event_dedupe_idx":                           "idx_deployment_event_dedupe",
 }
 
 // concurrentDownIndexCleanups covers every migration whose down direction

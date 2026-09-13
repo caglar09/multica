@@ -311,7 +311,7 @@ Phase 8 [Security Hardening & Upstream PR Submission]
 ### Phase 1: Domain, Database Schema & State Machine
 - **Goal:** Establish durable data model and deterministic state transition logic.
 - **Deliverables:**
-  1. SQL migration files 475, 476, 477 creating tables `deployment_provider_connection`, `deployment_target`, `deployment_operation`, `deployment_event`.
+  1. SQL migration files 469–474 creating tables `deployment_provider_connection`, `deployment_target`, `deployment_operation`, `deployment_event` and their indexes.
   2. Concurrent unique index for idempotency: `deployment_operation(workspace_id, idempotency_key)`.
   3. Concurrent unique index for deduplication: `deployment_event(provider, provider_event_id)`.
   4. Go domain models (`server/internal/deployment/model.go`) and state machine (`server/internal/deployment/state.go`).
