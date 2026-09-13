@@ -57,13 +57,13 @@ func (d *AsyncDispatcher) Dispatch(ctx context.Context, input CreateOperationInp
 func (d *AsyncDispatcher) dispatch(op Operation, request DeploymentRequest, provider Provider) {
 	d.sem <- struct{}{}
 	defer func() { <-d.sem }()
-	ctx := context.Background()
+	providerCtx := context.Background()
 	if d.Timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, d.Timeout)
+		providerCtx, cancel = context.WithTimeout(providerCtx, d.Timeout)
 		defer cancel()
 	}
-	remote, err := provider.TriggerDeployment(ctx, request)
+	remote, err := provider.TriggerDeployment(providerCtx, request)
 	next := op
 	next.AttemptCount++
 	if err != nil {
@@ -80,7 +80,8 @@ func (d *AsyncDispatcher) dispatch(op Operation, request DeploymentRequest, prov
 			next.LastError = strptr(RedactEvidenceText(remote.ErrorMessage))
 		}
 	}
-	_, _ = d.Repository.UpdateOperation(ctx, next, op.Revision)
+	// The provider timeout must not cancel the durable failure write.
+	_, _ = d.Repository.UpdateOperation(context.WithoutCancel(providerCtx), next, op.Revision)
 	ScrubBytes(request.Credentials.RawSecret)
 }
 

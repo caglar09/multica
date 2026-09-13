@@ -21,3 +21,10 @@ func TestRedactEvidenceRemovesHeadersAndNestedSecrets(t *testing.T) {
 		t.Fatalf("nested token was not redacted: %#v", value)
 	}
 }
+
+func TestRedactEvidenceTextRemovesRepeatedSecrets(t *testing.T) {
+	got := RedactEvidenceText("token=one token=two authorization:three")
+	if got != "token=[REDACTED] token=[REDACTED] authorization:[REDACTED]" {
+		t.Fatalf("redacted text = %q", got)
+	}
+}

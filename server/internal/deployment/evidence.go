@@ -62,13 +62,20 @@ func sensitiveEvidenceKey(key string) bool {
 // RedactEvidenceText is used for provider logs that are not JSON.
 func RedactEvidenceText(value string) string {
 	for _, prefix := range []string{"authorization:", "authorization=", "token=", "access_token=", "secret="} {
-		lower := strings.ToLower(value)
-		if i := strings.Index(lower, prefix); i >= 0 {
+		searchFrom := 0
+		for searchFrom < len(value) {
+			lower := strings.ToLower(value)
+			relative := strings.Index(lower[searchFrom:], prefix)
+			if relative < 0 {
+				break
+			}
+			i := searchFrom + relative
 			end := bytes.IndexAny([]byte(value[i+len(prefix):]), " \t\r\n,;)")
 			if end < 0 {
 				end = len(value) - i - len(prefix)
 			}
 			value = value[:i+len(prefix)] + redactedEvidence + value[i+len(prefix)+end:]
+			searchFrom = i + len(prefix) + len(redactedEvidence)
 		}
 	}
 	return value
