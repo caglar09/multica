@@ -63,8 +63,9 @@ type ProviderEvent struct {
 
 // ConnectionCredentials provides decrypted secrets to provider adapters for outbound API calls.
 type ConnectionCredentials struct {
-	SecretRef string `json:"secret_ref,omitempty"`
-	RawSecret []byte `json:"-"`
+	SecretRef string          `json:"secret_ref,omitempty"`
+	Config    json.RawMessage `json:"-"`
+	RawSecret []byte          `json:"-"`
 }
 
 // ConnectionInfo contains verified metadata about a remote provider account or workspace scope.
@@ -80,7 +81,11 @@ type CreateTargetRequest struct {
 	Name          string          `json:"name"`
 	Environment   string          `json:"environment"`
 	Repository    string          `json:"repository"`
+	Framework     string          `json:"framework,omitempty"`
 	RootDirectory string          `json:"root_directory,omitempty"`
+	BuildCommand  string          `json:"build_command,omitempty"`
+	Confirmed     bool            `json:"confirmed"`
+	Confirm       bool            `json:"confirm,omitempty"`
 	Config        json.RawMessage `json:"config,omitempty"`
 }
 

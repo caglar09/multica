@@ -475,6 +475,8 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 	if executor, ok := txStarter.(deploymentcore.DBTX); ok {
 		deploymentRepo = deploymentcore.NewPostgresRepository(executor)
 	}
+	deploymentRegistry := deploymentproviders.NewRegistry()
+	_ = deploymentRegistry.Register(deploymentproviders.NewVercelProvider(""))
 	h := &Handler{
 		Queries:                      queries,
 		ReadSelector:                 dbreader.NewPrimaryOnly(queries),
@@ -511,7 +513,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		}),
 		LLM:                  llmClient,
 		DeploymentRepository: deploymentRepo,
-		DeploymentProviders:  deploymentproviders.NewRegistry(),
+		DeploymentProviders:  deploymentRegistry,
 		cfg:                  cfg,
 	}
 	h.WebhookDeliveryWorker = NewWebhookDeliveryWorker(h)

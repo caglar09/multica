@@ -54,12 +54,18 @@ type deploymentConnectionRequest struct {
 }
 
 type deploymentTargetRequest struct {
-	ProjectID    string          `json:"project_id"`
-	ConnectionID string          `json:"connection_id"`
-	Name         string          `json:"name"`
-	Environment  string          `json:"environment"`
-	ExternalID   *string         `json:"external_id"`
-	Config       json.RawMessage `json:"config"`
+	ProjectID     string          `json:"project_id"`
+	ConnectionID  string          `json:"connection_id"`
+	Name          string          `json:"name"`
+	Environment   string          `json:"environment"`
+	Repository    string          `json:"repository"`
+	Framework     string          `json:"framework"`
+	RootDirectory string          `json:"root_directory"`
+	BuildCommand  string          `json:"build_command"`
+	Confirmed     bool            `json:"confirmed"`
+	Confirm       bool            `json:"confirm"`
+	ExternalID    *string         `json:"external_id"`
+	Config        json.RawMessage `json:"config"`
 }
 
 type deploymentTargetPatch struct {
@@ -218,7 +224,7 @@ func (h *Handler) deploymentCredentials(c deployment.ProviderConnection) (deploy
 	if err != nil {
 		return deployment.ConnectionCredentials{}, errors.New("stored deployment credentials could not be opened")
 	}
-	return deployment.ConnectionCredentials{SecretRef: *c.SecretRef, RawSecret: secret}, nil
+	return deployment.ConnectionCredentials{SecretRef: *c.SecretRef, Config: c.Config, RawSecret: secret}, nil
 }
 
 func (h *Handler) loadDeploymentConnection(w http.ResponseWriter, r *http.Request, workspaceID, id string) (deployment.ProviderConnection, bool) {
@@ -333,7 +339,7 @@ func (h *Handler) CreateDeploymentConnection(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusServiceUnavailable, "deployment credentials are not configured")
 		return
 	}
-	creds := deployment.ConnectionCredentials{RawSecret: secret}
+	creds := deployment.ConnectionCredentials{Config: req.Config, RawSecret: secret}
 	defer deployment.ScrubBytes(secret)
 	if _, err := p.ValidateConnection(r.Context(), creds); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "provider credentials could not be validated")
@@ -492,7 +498,11 @@ func (h *Handler) CreateDeploymentProviderTarget(w http.ResponseWriter, r *http.
 		return
 	}
 	defer deployment.ScrubBytes(creds.RawSecret)
-	remote, err := p.CreateTarget(r.Context(), c, creds, deployment.CreateTargetRequest{Name: input.Name, Environment: input.Environment, Config: input.Config})
+	remote, err := p.CreateTarget(r.Context(), c, creds, deployment.CreateTargetRequest{
+		Name: input.Name, Environment: input.Environment, Repository: input.Repository,
+		Framework: input.Framework, RootDirectory: input.RootDirectory, BuildCommand: input.BuildCommand,
+		Confirmed: input.Confirmed || input.Confirm, Config: input.Config,
+	})
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "provider target creation failed")
 		return
@@ -561,6 +571,16 @@ func (h *Handler) CreateDeploymentTarget(w http.ResponseWriter, r *http.Request)
 	c, ok := h.loadDeploymentConnection(w, r, workspaceID, req.ConnectionID)
 	if !ok {
 		return
+	}
+	if provider, err := h.deploymentRegistry().Get(c.Provider); err == nil {
+		if validator, ok := provider.(interface {
+			ValidateTargetConfig(deployment.CreateTargetRequest) error
+		}); ok {
+			if err := validator.ValidateTargetConfig(deployment.CreateTargetRequest{Config: req.Config}); err != nil {
+				writeError(w, http.StatusBadRequest, "invalid deployment target configuration")
+				return
+			}
+		}
 	}
 	config := req.Config
 	if len(config) == 0 {
