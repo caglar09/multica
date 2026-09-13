@@ -5,6 +5,8 @@ import { deploymentKeys } from "./queries";
 import type {
   CreateDeploymentTargetInput,
   TriggerDeploymentInput,
+  PromoteDeploymentInput,
+  RollbackDeploymentInput,
   DeploymentTarget,
   DeploymentOperation,
 } from "../types/deployment";
@@ -94,6 +96,58 @@ export function useCancelDeployment() {
       qc.invalidateQueries({
         queryKey: deploymentKeys.operations(wsId, updated.target_id),
       });
+    },
+  });
+}
+
+export function usePromoteDeployment() {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+
+  return useMutation({
+    mutationFn: (data: PromoteDeploymentInput) =>
+      api.promoteDeployment(wsId, data.target_id, data),
+    onSuccess: (newOperation) => {
+      qc.setQueryData<DeploymentOperation[]>(
+        deploymentKeys.operations(wsId, newOperation.target_id),
+        (old = []) => [newOperation, ...old],
+      );
+      qc.invalidateQueries({
+        queryKey: deploymentKeys.operations(wsId, newOperation.target_id),
+      });
+    },
+  });
+}
+
+export function useRollbackDeployment() {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+
+  return useMutation({
+    mutationFn: (data: RollbackDeploymentInput) =>
+      api.rollbackDeployment(wsId, data.target_id, data),
+    onSuccess: (newOperation) => {
+      qc.setQueryData<DeploymentOperation[]>(
+        deploymentKeys.operations(wsId, newOperation.target_id),
+        (old = []) => [newOperation, ...old],
+      );
+      qc.invalidateQueries({
+        queryKey: deploymentKeys.operations(wsId, newOperation.target_id),
+      });
+    },
+  });
+}
+
+export function useDisconnectDeploymentConnection() {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+
+  return useMutation({
+    mutationFn: (connectionId: string) =>
+      api.disconnectDeploymentConnection(wsId, connectionId),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: deploymentKeys.connections(wsId) });
+      qc.invalidateQueries({ queryKey: deploymentKeys.targets(wsId) });
     },
   });
 }

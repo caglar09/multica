@@ -343,4 +343,8 @@ export type {
   DeploymentRecipe,
   CreateDeploymentTargetInput,
   TriggerDeploymentInput,
+  CapabilitySet,
+  PromoteDeploymentInput,
+  RollbackDeploymentInput,
 } from "./deployment";
+export { DEFAULT_VERCEL_CAPABILITIES } from "./deployment";

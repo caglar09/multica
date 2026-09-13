@@ -207,6 +207,17 @@
     "link_target": "Link Deployment Target",
     "deploy_preview": "Deploy Preview",
     "deploy_prod": "Deploy Production",
+    "promote": "Promote to Production",
+    "rollback": "Rollback",
+    "tab_issues": "Issues",
+    "tab_deployments": "Deployments",
+    "promote_confirm_title": "Promote Deployment to Production",
+    "promote_confirm_desc": "Promote preview deployment to production",
+    "promote_confirm_alert": "You are about to promote candidate deployment to live production traffic. This will immediately switch incoming user traffic.",
+    "rollback_confirm_title": "Rollback Production Deployment",
+    "rollback_confirm_desc": "Rollback production deployment",
+    "rollback_confirm_alert": "Warning: You are about to roll back live production traffic to an earlier deployment. This will instantly change what end-users see.",
+    "rollback_confirm_checkbox": "I confirm rolling back live production traffic to this earlier deployment.",
     "prod_confirm_title": "Deploy to Production",
     "prod_confirm_alert": "You are about to deploy revision {{sha}} to the live production target {{target}}.",
     "prod_confirm_checkbox": "I understand this will immediately affect live production traffic.",
@@ -239,6 +250,9 @@
     "recent_deployments": "Recent Deployments",
     "prod_auth_title": "Production Target Authorization",
     "attach_error": "Failed to attach deployment target",
-    "recipe_selected": "Selected"
+    "recipe_selected": "Selected",
+    "target_env_suffix": "({{env}})",
+    "operation_id": "Operation ID",
+    "rollback_to_revision": "Rollback To Revision"
   }
 }

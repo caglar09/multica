@@ -1,9 +1,18 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, Server, Layers, Rocket } from "lucide-react";
+import {
+  Plus,
+  Server,
+  Layers,
+  Rocket,
+  GitCommit,
+  ExternalLink,
+} from "lucide-react";
 import { Button } from "@multica/ui/components/ui/button";
 import { Badge } from "@multica/ui/components/ui/badge";
+import { useQuery } from "@tanstack/react-query";
+import { useWorkspaceId } from "@multica/core/hooks";
 import type {
   DeploymentOperation,
   DeploymentTarget,
@@ -14,16 +23,25 @@ import type {
 import {
   useCreateDeploymentTarget,
   useTriggerDeployment,
+  usePromoteDeployment,
+  useRollbackDeployment,
+  useCancelDeployment,
 } from "@multica/core/deployments/mutations";
+import {
+  deploymentTargetsOptions,
+  deploymentConnectionsOptions,
+} from "@multica/core/deployments/queries";
 import { useT } from "../../i18n";
 import { DeploymentDetailCard } from "./deployment-detail-card";
 import { VercelTargetAttachDialog } from "./vercel-target-attach-dialog";
 import { ProductionDeployConfirmDialog } from "./production-deploy-confirm-dialog";
+import { PromoteDeploymentConfirmDialog } from "./promote-deployment-confirm-dialog";
+import { RollbackDeploymentConfirmDialog } from "./rollback-deployment-confirm-dialog";
 
 export interface ProjectDeploymentsSectionProps {
   projectId: string;
-  targets: DeploymentTarget[];
-  operations: DeploymentOperation[];
+  targets?: DeploymentTarget[];
+  operations?: DeploymentOperation[];
   connections?: DeploymentProviderConnection[];
   discoveredProjects?: DiscoveredVercelProject[];
   currentCommitSha?: string;
@@ -34,9 +52,9 @@ export interface ProjectDeploymentsSectionProps {
 
 export function ProjectDeploymentsSection({
   projectId,
-  targets,
-  operations,
-  connections = [],
+  targets: propTargets,
+  operations: propOperations,
+  connections: propConnections,
   discoveredProjects = [],
   currentCommitSha = "e33005fb816e642c2907b695",
   currentGitRef = "main",
@@ -44,14 +62,40 @@ export function ProjectDeploymentsSection({
   className,
 }: ProjectDeploymentsSectionProps) {
   const { t } = useT("projects");
+  const wsId = useWorkspaceId();
+
+  const queriedTargets = useQuery({
+    ...deploymentTargetsOptions(wsId, projectId),
+    enabled: !propTargets && !!wsId && !!projectId,
+  });
+  const targets = propTargets ?? queriedTargets.data ?? [];
+
+  const queriedConnections = useQuery({
+    ...deploymentConnectionsOptions(wsId),
+    enabled: !propConnections && !!wsId,
+  });
+  const connections = propConnections ?? queriedConnections.data ?? [];
+
+  const operations = propOperations ?? [];
 
   const [attachOpen, setAttachOpen] = useState(false);
   const [confirmTarget, setConfirmTarget] = useState<DeploymentTarget | null>(
     null,
   );
+  const [promoteCandidate, setPromoteCandidate] = useState<{
+    operation: DeploymentOperation;
+    target?: DeploymentTarget;
+  } | null>(null);
+  const [rollbackCandidate, setRollbackCandidate] = useState<{
+    operation: DeploymentOperation;
+    target?: DeploymentTarget;
+  } | null>(null);
 
   const createTargetMutation = useCreateDeploymentTarget();
   const triggerDeployMutation = useTriggerDeployment();
+  const promoteMutation = usePromoteDeployment();
+  const rollbackMutation = useRollbackDeployment();
+  const cancelMutation = useCancelDeployment();
 
   const vercelConnection =
     connections.find((c) => c.provider === "vercel") || connections[0];
@@ -149,6 +193,12 @@ export function ProjectDeploymentsSection({
           >
             {targets.map((target) => {
               const isProd = target.environment === "production";
+              const targetOps = operations.filter(
+                (op) => op.target_id === target.id,
+              );
+              const latestOp = targetOps[0];
+              const targetStatus = latestOp?.status || "ready";
+
               return (
                 <div
                   key={target.id}
@@ -156,8 +206,8 @@ export function ProjectDeploymentsSection({
                   data-testid={`target-card-${target.id}`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="flex flex-col gap-1">
-                      <div className="flex items-center gap-2">
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-semibold text-foreground text-sm">
                           {target.name}
                         </span>
@@ -168,16 +218,44 @@ export function ProjectDeploymentsSection({
                               ? "border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300 font-semibold text-[10px]"
                               : "text-[10px]"
                           }
+                          data-testid={`target-environment-badge-${target.id}`}
                         >
                           {target.environment}
                         </Badge>
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] capitalize text-muted-foreground"
+                          data-testid={`target-status-badge-${target.id}`}
+                        >
+                          {targetStatus}
+                        </Badge>
                       </div>
+
                       <span className="text-xs text-muted-foreground font-mono">
                         {target.config?.project_name || "Vercel Project"}
                         {target.config?.framework
                           ? ` • ${target.config.framework}`
                           : ""}
                       </span>
+
+                      {/* Source revision link if available */}
+                      {latestOp?.request.commit_sha ? (
+                        <a
+                          href={
+                            latestOp.evidence?.inspector_url ||
+                            `https://github.com/caglar09/multica/commit/${latestOp.request.commit_sha}`
+                          }
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-foreground transition-colors w-fit pt-0.5"
+                          data-testid={`target-source-revision-${target.id}`}
+                          title={latestOp.request.commit_sha}
+                        >
+                          <GitCommit className="size-3" />
+                          <span>{latestOp.request.commit_sha.slice(0, 7)}</span>
+                          <ExternalLink className="size-2.5" />
+                        </a>
+                      ) : null}
                     </div>
 
                     <Button
@@ -227,6 +305,13 @@ export function ProjectDeploymentsSection({
                   operation={op}
                   target={matchedTarget}
                   onTriggerRedeploy={handleTriggerDeploy}
+                  onPromote={(candidateOp, t) =>
+                    setPromoteCandidate({ operation: candidateOp, target: t })
+                  }
+                  onRollback={(targetOp, t) =>
+                    setRollbackCandidate({ operation: targetOp, target: t })
+                  }
+                  onCancel={(cancelOp) => cancelMutation.mutate(cancelOp.id)}
                 />
               );
             })}
@@ -259,6 +344,52 @@ export function ProjectDeploymentsSection({
           commitMessage={currentCommitMessage}
           environment="production"
           onConfirm={handleConfirmProductionDeploy}
+        />
+      ) : null}
+
+      {/* Promote Confirmation Modal */}
+      {promoteCandidate ? (
+        <PromoteDeploymentConfirmDialog
+          open={!!promoteCandidate}
+          onOpenChange={(open) => {
+            if (!open) setPromoteCandidate(null);
+          }}
+          candidateOperation={promoteCandidate.operation}
+          target={promoteCandidate.target}
+          targetName={promoteCandidate.target?.name}
+          onConfirm={async (approvalReference) => {
+            await promoteMutation.mutateAsync({
+              target_id:
+                promoteCandidate.target?.id ||
+                promoteCandidate.operation.target_id,
+              candidate_operation_id: promoteCandidate.operation.id,
+              approval_reference: approvalReference,
+            });
+            setPromoteCandidate(null);
+          }}
+        />
+      ) : null}
+
+      {/* Rollback Confirmation Modal */}
+      {rollbackCandidate ? (
+        <RollbackDeploymentConfirmDialog
+          open={!!rollbackCandidate}
+          onOpenChange={(open) => {
+            if (!open) setRollbackCandidate(null);
+          }}
+          targetOperation={rollbackCandidate.operation}
+          target={rollbackCandidate.target}
+          targetName={rollbackCandidate.target?.name}
+          onConfirm={async (approvalReference) => {
+            await rollbackMutation.mutateAsync({
+              target_id:
+                rollbackCandidate.target?.id ||
+                rollbackCandidate.operation.target_id,
+              target_operation_id: rollbackCandidate.operation.id,
+              approval_reference: approvalReference,
+            });
+            setRollbackCandidate(null);
+          }}
         />
       ) : null}
     </div>

@@ -14,12 +14,39 @@ export type DeploymentOperationStatus =
   | "canceled"
   | "retry_wait";
 
+export interface CapabilitySet {
+  trigger?: boolean;
+  status?: boolean;
+  cancel?: boolean;
+  webhook?: boolean;
+  evidence?: boolean;
+  logs?: boolean;
+  promote?: boolean;
+  rollback?: boolean;
+  target_discovery?: boolean;
+  target_create?: boolean;
+}
+
+export const DEFAULT_VERCEL_CAPABILITIES: CapabilitySet = {
+  trigger: true,
+  status: true,
+  cancel: true,
+  webhook: true,
+  evidence: true,
+  logs: true,
+  promote: true,
+  rollback: true,
+  target_discovery: true,
+  target_create: true,
+};
+
 export interface DeploymentProviderConnection {
   id: string;
   workspace_id: string;
   provider: DeploymentProvider | string;
   name: string;
   enabled: boolean;
+  capabilities?: CapabilitySet;
   created_at: string;
   updated_at: string;
   config?: {
@@ -54,6 +81,7 @@ export interface DeploymentTarget {
   environment: DeploymentEnvironment;
   external_id?: string | null;
   config: VercelTargetConfig;
+  capabilities?: CapabilitySet;
   created_at: string;
   updated_at: string;
 }
@@ -128,5 +156,17 @@ export interface TriggerDeploymentInput {
   commit_sha: string;
   commit_message?: string;
   environment: DeploymentEnvironment;
+  approval_reference?: string;
+}
+
+export interface PromoteDeploymentInput {
+  target_id: string;
+  candidate_operation_id: string;
+  approval_reference?: string;
+}
+
+export interface RollbackDeploymentInput {
+  target_id: string;
+  target_operation_id: string;
   approval_reference?: string;
 }

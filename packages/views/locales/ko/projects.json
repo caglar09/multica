@@ -237,6 +237,20 @@
     "recent_deployments": "최근 배포",
     "prod_auth_title": "프로덕션 대상 승인",
     "attach_error": "배포 대상 연결 실패",
-    "recipe_selected": "선택됨"
+    "recipe_selected": "선택됨",
+    "promote": "프로덕션으로 승격",
+    "rollback": "롤백",
+    "tab_issues": "이슈",
+    "tab_deployments": "배포",
+    "promote_confirm_title": "프로덕션으로 배포 승격",
+    "promote_confirm_desc": "미리보기 배포를 프로덕션으로 승격합니다",
+    "promote_confirm_alert": "후보 배포를 실제 프로덕션 트래픽으로 승격하려고 합니다. 수신되는 사용자 트래픽이 즉시 전환됩니다.",
+    "rollback_confirm_title": "프로덕션 배포 롤백",
+    "rollback_confirm_desc": "프로덕션 배포를 롤백합니다",
+    "rollback_confirm_alert": "경고: 실제 프로덕션 트래픽을 이전 배포로 롤백하려고 합니다. 최종 사용자에게 표시되는 내용이 즉시 변경됩니다.",
+    "rollback_confirm_checkbox": "실제 프로덕션 트래픽을 이 이전 배포로 롤백함을 확인합니다.",
+    "target_env_suffix": "({{env}})",
+    "operation_id": "작업 ID",
+    "rollback_to_revision": "리비전으로 롤백"
   }
 }

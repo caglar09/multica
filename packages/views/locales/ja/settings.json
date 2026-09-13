@@ -343,6 +343,7 @@
       "quick_actions": "クイックアクション",
       "plugins": "Plugins",
       "mcp": "MCP",
+      "deployment_providers": "デプロイプロバイダー",
       "billing": "請求とプラン"
     },
     "groups": {
@@ -1330,5 +1331,39 @@
     "status_loading": "確認中...",
     "status_unknown": "状態を取得できません",
     "channel_hint": "{{channel}} でエージェントと会話し、タスクを作成します。"
+  },
+  "deployment_providers": {
+    "title": "デプロイプロバイダー",
+    "description": "外部デプロイプラットフォームを接続・管理し、プロジェクトのプレビューやデプロイを行います。",
+    "no_connections": "デプロイプロバイダーが接続されていません",
+    "empty_hint": "Vercel などのプロバイダーを接続して、Multica から直接自動および手動デプロイを有効にします。",
+    "status_connected": "接続済み",
+    "status_active": "アクティブ",
+    "status_inactive": "非アクティブ",
+    "status_configured": "設定済み",
+    "section_connected": "接続済みプロバイダー",
+    "section_connected_desc": "このワークスペースで設定されているアクティブなプロバイダーアカウント。",
+    "section_platforms": "サポートされているプラットフォーム",
+    "section_platforms_desc": "Multica でサポートされているクラウドデプロイプロバイダーおよびホスティングエンジン。",
+    "team_prefix": "チーム: {{team}}",
+    "account_prefix": "アカウント: {{account}}",
+    "targets_count": "{{count}} 件のターゲットが関連付けられています",
+    "badge_active": "アクティブ",
+    "badge_ready": "準備完了",
+    "badge_coming_soon": "近日公開",
+    "link_documentation": "ドキュメント",
+    "action_connect": "接続",
+    "toast_connecting": "{{provider}} に接続しています...",
+    "provider_connection": "プロバイダー接続",
+    "team_or_scope": "チーム / スコープ",
+    "linked_targets": "関連付けられたターゲット",
+    "targets_disabled_warning": "{{count}} 件のターゲットが無効になります",
+    "disconnect_checkbox_confirm": "このプロバイダーの切断を確認し、アクティブなターゲットへの影響を理解しました。",
+    "cancel": "キャンセル",
+    "disconnect": "切断",
+    "disconnect_confirm_title": "{{provider}} を切断しますか？",
+    "disconnect_confirm_desc": "このプロバイダーを切断すると、このワークスペース内の関連付けられたアクティブなデプロイターゲットが無効になります。",
+    "toast_disconnected": "プロバイダーが正常に切断されました",
+    "toast_disconnect_failed": "プロバイダーの切断に失敗しました"
   }
 }

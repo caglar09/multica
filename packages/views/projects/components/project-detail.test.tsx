@@ -122,8 +122,12 @@ vi.mock("@multica/ui/components/ui/resizable", () => ({
 }));
 
 vi.mock("@multica/ui/components/ui/dropdown-menu", () => ({
-  DropdownMenu: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  DropdownMenuTrigger: ({ render }: { render: React.ReactNode }) => <>{render}</>,
+  DropdownMenu: ({ children }: { children: React.ReactNode }) => (
+    <>{children}</>
+  ),
+  DropdownMenuTrigger: ({ render }: { render: React.ReactNode }) => (
+    <>{render}</>
+  ),
   DropdownMenuContent: ({ children }: { children: React.ReactNode }) => (
     <div>{children}</div>
   ),
@@ -231,7 +235,15 @@ vi.mock("./project-due-date-picker", () => ({
 }));
 
 vi.mock("../../issues/surface/issue-surface", () => ({
-  IssueSurface: () => null,
+  IssueSurface: () => <div data-testid="project-issues-surface-mock" />,
+}));
+
+vi.mock("../../deployments", () => ({
+  ProjectDeploymentsSection: ({ projectId }: { projectId: string }) => (
+    <div data-testid="project-deployments-section-mock">
+      Deployments for {projectId}
+    </div>
+  ),
 }));
 
 vi.mock("../../layout/breadcrumb-header", () => ({
@@ -353,6 +365,40 @@ describe("ProjectDetail project deletion", () => {
 
     expect(
       screen.queryByRole("button", { name: "Delete project" }),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("ProjectDetail tabs", () => {
+  it("allows switching between issues and deployments tabs", async () => {
+    const user = userEvent.setup();
+    renderProjectDetail();
+
+    expect(screen.getByTestId("project-tab-issues")).toBeInTheDocument();
+    expect(screen.getByTestId("project-tab-deployments")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("project-issues-surface-mock"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("project-deployments-section-mock"),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId("project-tab-deployments"));
+
+    expect(
+      screen.getByTestId("project-deployments-section-mock"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("project-issues-surface-mock"),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId("project-tab-issues"));
+
+    expect(
+      screen.getByTestId("project-issues-surface-mock"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("project-deployments-section-mock"),
     ).not.toBeInTheDocument();
   });
 });

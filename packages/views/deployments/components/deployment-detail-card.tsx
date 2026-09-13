@@ -11,6 +11,9 @@ import {
   RefreshCw,
   Server,
   Globe,
+  ArrowUpRight,
+  RotateCcw,
+  StopCircle,
 } from "lucide-react";
 import { Card, CardContent, CardHeader } from "@multica/ui/components/ui/card";
 import { Badge } from "@multica/ui/components/ui/badge";
@@ -21,20 +24,36 @@ import type {
   DeploymentOperation,
   DeploymentTarget,
   DeploymentOperationStatus,
+  CapabilitySet,
 } from "@multica/core/types";
+import { DEFAULT_VERCEL_CAPABILITIES } from "@multica/core/types";
 import { useT } from "../../i18n";
 
 export interface DeploymentDetailCardProps {
   operation: DeploymentOperation;
   target?: DeploymentTarget;
+  capabilities?: CapabilitySet;
   onTriggerRedeploy?: (target: DeploymentTarget) => void;
+  onPromote?: (
+    operation: DeploymentOperation,
+    target?: DeploymentTarget,
+  ) => void;
+  onRollback?: (
+    operation: DeploymentOperation,
+    target?: DeploymentTarget,
+  ) => void;
+  onCancel?: (operation: DeploymentOperation) => void;
   className?: string;
 }
 
 export function DeploymentDetailCard({
   operation,
   target,
+  capabilities,
   onTriggerRedeploy,
+  onPromote,
+  onRollback,
+  onCancel,
   className,
 }: DeploymentDetailCardProps) {
   const { t } = useT("projects");
@@ -50,12 +69,42 @@ export function DeploymentDetailCard({
   const targetName =
     operation.request.target_name || target?.name || "Deployment Target";
 
-  // External Links
+  // Effective capabilities (fallback to DEFAULT_VERCEL_CAPABILITIES)
+  const effectiveCapabilities: CapabilitySet =
+    capabilities ?? target?.capabilities ?? DEFAULT_VERCEL_CAPABILITIES;
+
+  const isSuccessful = status === "ready" || status === "succeeded";
+  const isActive = [
+    "queued",
+    "dispatching",
+    "building",
+    "deploying",
+    "running",
+  ].includes(status);
+
+  const canPromote =
+    effectiveCapabilities.promote !== false &&
+    environment !== "production" &&
+    isSuccessful;
+
+  const canRollback =
+    effectiveCapabilities.rollback !== false &&
+    environment === "production" &&
+    isSuccessful;
+
+  const canCancel = effectiveCapabilities.cancel !== false && isActive;
+
+  // External Links & Source Revision
   const deploymentUrl = operation.evidence?.url;
   const dashboardUrl =
     operation.evidence?.inspector_url ||
     (target?.config?.project_name
       ? `https://vercel.com/${target.config.team_slug || "~"}/${target.config.project_name}`
+      : undefined);
+  const sourceRevisionUrl =
+    operation.evidence?.inspector_url ||
+    (operation.request.commit_sha
+      ? `https://github.com/caglar09/multica/commit/${operation.request.commit_sha}`
       : undefined);
 
   const getStatusBadge = (s: DeploymentOperationStatus) => {
@@ -189,13 +238,18 @@ export function DeploymentDetailCard({
         {/* Commit & Branch Details */}
         <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
           {shortSha ? (
-            <span
-              className="flex items-center gap-1 font-mono font-medium text-foreground bg-muted px-1.5 py-0.5 rounded"
-              data-testid="deployment-commit-sha"
+            <a
+              href={sourceRevisionUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1 font-mono font-medium text-foreground bg-muted hover:bg-muted/80 px-1.5 py-0.5 rounded transition-colors"
+              data-testid="deployment-source-revision-link"
+              title={operation.request.commit_sha}
             >
               <GitCommit className="size-3 text-muted-foreground" />
-              {shortSha}
-            </span>
+              <span data-testid="deployment-commit-sha">{shortSha}</span>
+              <ExternalLink className="size-2.5 text-muted-foreground ml-0.5" />
+            </a>
           ) : null}
 
           {gitRef ? (
@@ -267,21 +321,67 @@ export function DeploymentDetailCard({
             ) : null}
           </div>
 
-          {/* Trigger / Redeploy Action */}
-          {target && onTriggerRedeploy ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => onTriggerRedeploy(target)}
-              className="h-7 text-xs"
-              data-testid="trigger-redeploy-button"
-            >
-              <RefreshCw className="mr-1.5 size-3" />
-              {environment === "production"
-                ? t(($) => $.deployments.deploy_prod)
-                : t(($) => $.deployments.deploy_preview)}
-            </Button>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Cancel Action (if active and supported) */}
+            {canCancel ? (
+              <Button
+                variant="destructive"
+                size="sm"
+                onClick={() => onCancel?.(operation)}
+                className="h-7 text-xs gap-1.5"
+                data-testid="deployment-cancel-button"
+              >
+                <StopCircle className="size-3" />
+                <span>{t(($) => $.deployments.cancel) ?? "Cancel"}</span>
+              </Button>
+            ) : null}
+
+            {/* Promote Action (if preview/staging succeeded and supported) */}
+            {canPromote ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => onPromote?.(operation, target)}
+                className="h-7 text-xs gap-1.5"
+                data-testid="deployment-promote-button"
+              >
+                <ArrowUpRight className="size-3 text-primary" />
+                <span>
+                  {t(($) => $.deployments.promote) ?? "Promote to Production"}
+                </span>
+              </Button>
+            ) : null}
+
+            {/* Rollback Action (if production succeeded and supported) */}
+            {canRollback ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => onRollback?.(operation, target)}
+                className="h-7 text-xs gap-1.5 text-amber-700 dark:text-amber-300 border-amber-500/30 hover:bg-amber-500/10"
+                data-testid="deployment-rollback-button"
+              >
+                <RotateCcw className="size-3" />
+                <span>{t(($) => $.deployments.rollback) ?? "Rollback"}</span>
+              </Button>
+            ) : null}
+
+            {/* Trigger / Redeploy Action */}
+            {target && onTriggerRedeploy ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => onTriggerRedeploy(target)}
+                className="h-7 text-xs"
+                data-testid="trigger-redeploy-button"
+              >
+                <RefreshCw className="mr-1.5 size-3" />
+                {environment === "production"
+                  ? t(($) => $.deployments.deploy_prod)
+                  : t(($) => $.deployments.deploy_preview)}
+              </Button>
+            ) : null}
+          </div>
         </div>
       </CardContent>
     </Card>

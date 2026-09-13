@@ -227,6 +227,8 @@ import type {
   DiscoveredVercelProject,
   CreateDeploymentTargetInput,
   TriggerDeploymentInput,
+  PromoteDeploymentInput,
+  RollbackDeploymentInput,
 } from "../types";
 import type { OnboardingCompletionPath } from "../onboarding/types";
 import type {
@@ -3743,6 +3745,46 @@ export class ApiClient {
       `/api/workspaces/${wsId}/deployment-operations/${operationId}/cancel`,
       {
         method: "POST",
+      },
+    );
+  }
+
+  async promoteDeployment(
+    wsId: string,
+    targetId: string,
+    data: PromoteDeploymentInput,
+  ): Promise<DeploymentOperation> {
+    return this.fetch<DeploymentOperation>(
+      `/api/workspaces/${wsId}/deployment-targets/${targetId}/promote`,
+      {
+        method: "POST",
+        body: JSON.stringify(data),
+      },
+    );
+  }
+
+  async rollbackDeployment(
+    wsId: string,
+    targetId: string,
+    data: RollbackDeploymentInput,
+  ): Promise<DeploymentOperation> {
+    return this.fetch<DeploymentOperation>(
+      `/api/workspaces/${wsId}/deployment-targets/${targetId}/rollback`,
+      {
+        method: "POST",
+        body: JSON.stringify(data),
+      },
+    );
+  }
+
+  async disconnectDeploymentConnection(
+    wsId: string,
+    connectionId: string,
+  ): Promise<void> {
+    await this.fetch(
+      `/api/workspaces/${wsId}/deployment-connections/${connectionId}`,
+      {
+        method: "DELETE",
       },
     );
   }

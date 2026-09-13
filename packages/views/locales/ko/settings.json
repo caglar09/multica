@@ -343,6 +343,7 @@
       "quick_actions": "퀵 액션",
       "plugins": "Plugins",
       "mcp": "MCP",
+      "deployment_providers": "배포 공급자",
       "billing": "결제 및 요금제"
     },
     "groups": {
@@ -1330,5 +1331,39 @@
     "status_loading": "확인 중...",
     "status_unknown": "상태를 확인할 수 없음",
     "channel_hint": "{{channel}}에서 에이전트와 대화하고 태스크를 생성합니다."
+  },
+  "deployment_providers": {
+    "title": "배포 공급자",
+    "description": "외부 배포 플랫폼을 연결하고 관리하여 프로젝트를 미리보고 배포합니다.",
+    "no_connections": "연결된 배포 공급자가 없습니다",
+    "empty_hint": "Vercel과 같은 공급자를 연결하여 Multica에서 직접 자동 및 수동 배포를 사용하도록 설정하세요.",
+    "status_connected": "연결됨",
+    "status_active": "활성",
+    "status_inactive": "비활성",
+    "status_configured": "구성됨",
+    "section_connected": "연결된 공급자",
+    "section_connected_desc": "이 워크스페이스에 구성된 활성 공급자 계정입니다.",
+    "section_platforms": "지원되는 플랫폼",
+    "section_platforms_desc": "Multica에서 지원하는 클라우드 배포 공급자 및 호스팅 엔진입니다.",
+    "team_prefix": "팀: {{team}}",
+    "account_prefix": "계정: {{account}}",
+    "targets_count": "{{count}}개의 대상이 연결되었습니다",
+    "badge_active": "활성",
+    "badge_ready": "준비 완료",
+    "badge_coming_soon": "출시 예정",
+    "link_documentation": "문서",
+    "action_connect": "연결",
+    "toast_connecting": "{{provider}}에 연결하는 중...",
+    "provider_connection": "공급자 연결",
+    "team_or_scope": "팀 / 범위",
+    "linked_targets": "연결된 대상",
+    "targets_disabled_warning": "{{count}}개의 대상이 비활성화됩니다",
+    "disconnect_checkbox_confirm": "이 공급자의 연결 해제를 확인하며 활성 대상에 미치는 영향을 이해합니다.",
+    "cancel": "취소",
+    "disconnect": "연결 해제",
+    "disconnect_confirm_title": "{{provider}} 연결을 해제하시겠습니까?",
+    "disconnect_confirm_desc": "이 공급자의 연결을 해제하면 이 워크스페이스에서 해당 공급자와 연결된 활성 배포 대상이 비활성화됩니다.",
+    "toast_disconnected": "공급자 연결이 성공적으로 해제되었습니다",
+    "toast_disconnect_failed": "공급자 연결 해제에 실패했습니다"
   }
 }

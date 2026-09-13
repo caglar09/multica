@@ -343,7 +343,8 @@
       "quick_actions": "Quick Actions",
       "plugins": "Plugins",
       "mcp": "MCP",
-      "billing": "Billing"
+      "billing": "Billing",
+      "deployment_providers": "Deployment Providers"
     },
     "groups": {
       "personal": "Personal",
@@ -1337,5 +1338,39 @@
     "status_loading": "Checking...",
     "status_unknown": "Status unavailable",
     "channel_hint": "Chat with agents and create issues from {{channel}}."
+  },
+  "deployment_providers": {
+    "title": "Deployment Providers",
+    "description": "Connect and manage external deployment platforms to preview and deploy your projects.",
+    "no_connections": "No deployment providers connected",
+    "empty_hint": "Connect a provider like Vercel to enable automated and manual deployments directly from Multica.",
+    "status_connected": "Connected",
+    "status_active": "Active",
+    "status_inactive": "Inactive",
+    "status_configured": "Configured",
+    "section_connected": "Connected Providers",
+    "section_connected_desc": "Active provider accounts configured in this workspace.",
+    "section_platforms": "Supported Platforms",
+    "section_platforms_desc": "Deployment cloud providers and hosting engines supported by Multica.",
+    "team_prefix": "Team: {{team}}",
+    "account_prefix": "Account: {{account}}",
+    "targets_count": "{{count}} targets attached",
+    "badge_active": "Active",
+    "badge_ready": "Ready",
+    "badge_coming_soon": "Coming soon",
+    "link_documentation": "Documentation",
+    "action_connect": "Connect",
+    "toast_connecting": "Connecting to {{provider}}...",
+    "provider_connection": "Provider Connection",
+    "team_or_scope": "Team / Scope",
+    "linked_targets": "Linked Targets",
+    "targets_disabled_warning": "{{count}} targets will be disabled",
+    "disconnect_checkbox_confirm": "I confirm disconnecting this provider and understand the consequences for active targets.",
+    "cancel": "Cancel",
+    "disconnect": "Disconnect",
+    "disconnect_confirm_title": "Disconnect {{provider}}?",
+    "disconnect_confirm_desc": "Disconnecting this provider will disable active deployment targets associated with it in this workspace.",
+    "toast_disconnected": "Provider disconnected successfully",
+    "toast_disconnect_failed": "Failed to disconnect provider"
   }
 }

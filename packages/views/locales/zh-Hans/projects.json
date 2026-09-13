@@ -237,6 +237,20 @@
     "recent_deployments": "最近部署",
     "prod_auth_title": "生产目标授权",
     "attach_error": "关联部署目标失败",
-    "recipe_selected": "已选择"
+    "recipe_selected": "已选择",
+    "promote": "提升至生产环境",
+    "rollback": "回滚",
+    "tab_issues": "任务",
+    "tab_deployments": "部署",
+    "promote_confirm_title": "提升部署至生产环境",
+    "promote_confirm_desc": "将预览部署提升至生产环境",
+    "promote_confirm_alert": "您即将把候选部署提升至生产在线流量。这将立即切换传入的用户流量。",
+    "rollback_confirm_title": "回滚生产部署",
+    "rollback_confirm_desc": "回滚生产部署",
+    "rollback_confirm_alert": "警告：您即将将在线生产流量回滚至较早的部署。这将立即更改最终用户看到的内容。",
+    "rollback_confirm_checkbox": "我确认将在线生产流量回滚至此较早的部署。",
+    "target_env_suffix": "({{env}})",
+    "operation_id": "操作 ID",
+    "rollback_to_revision": "回滚至版本"
   }
 }

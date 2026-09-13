@@ -343,6 +343,7 @@
       "quick_actions": "快捷操作",
       "plugins": "Plugins",
       "mcp": "MCP",
+      "deployment_providers": "部署提供商",
       "billing": "账单与套餐"
     },
     "groups": {
@@ -1330,5 +1331,39 @@
     "status_loading": "正在检查...",
     "status_unknown": "状态暂不可用",
     "channel_hint": "在 {{channel}} 中与智能体对话、创建任务。"
+  },
+  "deployment_providers": {
+    "title": "部署提供商",
+    "description": "连接和管理外部部署平台，以预览和部署您的项目。",
+    "no_connections": "未连接部署提供商",
+    "empty_hint": "连接像 Vercel 这样的提供商，即可直接在 Multica 中启用自动和手动部署。",
+    "status_connected": "已连接",
+    "status_active": "活跃",
+    "status_inactive": "未激活",
+    "status_configured": "已配置",
+    "section_connected": "已连接的提供商",
+    "section_connected_desc": "此工作区中配置的有效提供商账户。",
+    "section_platforms": "支持的平台",
+    "section_platforms_desc": "Multica 支持的部署云提供商和托管平台。",
+    "team_prefix": "团队：{{team}}",
+    "account_prefix": "账户：{{account}}",
+    "targets_count": "已附加 {{count}} 个目标",
+    "badge_active": "活跃",
+    "badge_ready": "就绪",
+    "badge_coming_soon": "即将推出",
+    "link_documentation": "文档",
+    "action_connect": "连接",
+    "toast_connecting": "正在连接到 {{provider}}...",
+    "provider_connection": "提供商连接",
+    "team_or_scope": "团队 / 范围",
+    "linked_targets": "关联的目标",
+    "targets_disabled_warning": "{{count}} 个目标将被禁用",
+    "disconnect_checkbox_confirm": "我确认断开此提供商，并理解对活动目标造成的影响。",
+    "cancel": "取消",
+    "disconnect": "断开连接",
+    "disconnect_confirm_title": "断开 {{provider}} 的连接？",
+    "disconnect_confirm_desc": "断开此提供商将禁用此工作区中与之关联的活动部署目标。",
+    "toast_disconnected": "提供商断开连接成功",
+    "toast_disconnect_failed": "断开提供商连接失败"
   }
 }

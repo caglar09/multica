@@ -237,6 +237,20 @@
     "recent_deployments": "最近のデプロイ",
     "prod_auth_title": "本番ターゲットの承認",
     "attach_error": "デプロイターゲットの関連付けに失敗しました",
-    "recipe_selected": "選択済み"
+    "recipe_selected": "選択済み",
+    "promote": "本番環境に昇格",
+    "rollback": "ロールバック",
+    "tab_issues": "イシュー",
+    "tab_deployments": "デプロイ",
+    "promote_confirm_title": "デプロイを本番環境に昇格",
+    "promote_confirm_desc": "プレビューデプロイを本番環境に昇格します",
+    "promote_confirm_alert": "候補のデプロイを本番トラフィックに昇格しようとしています。これにより受信ユーザートラフィックが即座に切り替わります。",
+    "rollback_confirm_title": "本番環境デプロイをロールバック",
+    "rollback_confirm_desc": "本番環境デプロイをロールバックします",
+    "rollback_confirm_alert": "警告: 本番トラフィックを以前のデプロイにロールバックしようとしています。これによりエンドユーザーに表示される内容が即座に変更されます。",
+    "rollback_confirm_checkbox": "本番トラフィックをこの以前のデプロイにロールバックすることを確認します。",
+    "target_env_suffix": "({{env}})",
+    "operation_id": "操作 ID",
+    "rollback_to_revision": "リビジョンにロールバック"
   }
 }

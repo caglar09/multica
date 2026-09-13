@@ -14,6 +14,9 @@ import { IssueLimitUpgradeDialog } from "./issue-limit-upgrade-dialog";
 import {
   ProductionDeployConfirmDialog,
   VercelTargetAttachDialog,
+  PromoteDeploymentConfirmDialog,
+  RollbackDeploymentConfirmDialog,
+  DisconnectProviderConfirmDialog,
 } from "../deployments";
 
 export function ModalRegistry() {
@@ -108,6 +111,70 @@ export function ModalRegistry() {
           onSubmitTarget={async (input) => {
             if (typeof d.onSubmitTarget === "function") {
               await (d.onSubmitTarget as (inp: any) => Promise<void> | void)(input);
+            }
+            close();
+          }}
+        />
+      );
+      break;
+    }
+    case "promote-deployment-confirm": {
+      const d = (data ?? {}) as Record<string, unknown>;
+      activeModal = (
+        <PromoteDeploymentConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) close();
+          }}
+          candidateOperation={d.candidateOperation as any}
+          target={d.target as any}
+          targetName={d.targetName as string | undefined}
+          providerName={d.providerName as string | undefined}
+          onConfirm={async (approvalRef) => {
+            if (typeof d.onConfirm === "function") {
+              await (d.onConfirm as (ref: string) => Promise<void> | void)(approvalRef);
+            }
+            close();
+          }}
+        />
+      );
+      break;
+    }
+    case "rollback-deployment-confirm": {
+      const d = (data ?? {}) as Record<string, unknown>;
+      activeModal = (
+        <RollbackDeploymentConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) close();
+          }}
+          targetOperation={d.targetOperation as any}
+          target={d.target as any}
+          targetName={d.targetName as string | undefined}
+          providerName={d.providerName as string | undefined}
+          onConfirm={async (approvalRef) => {
+            if (typeof d.onConfirm === "function") {
+              await (d.onConfirm as (ref: string) => Promise<void> | void)(approvalRef);
+            }
+            close();
+          }}
+        />
+      );
+      break;
+    }
+    case "disconnect-provider-confirm": {
+      const d = (data ?? {}) as Record<string, unknown>;
+      activeModal = (
+        <DisconnectProviderConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) close();
+          }}
+          connection={d.connection as any}
+          targetCount={d.targetCount as number | undefined}
+          onConfirm={async () => {
+            if (typeof d.onConfirm === "function") {
+              await (d.onConfirm as () => Promise<void> | void)();
             }
             close();
           }}
