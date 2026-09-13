@@ -221,6 +221,12 @@ import type {
   CreateCommentSubIssueManualRequest,
   CreateCommentSubIssueAgentRequest,
   CreateCommentSubIssueRequest,
+  DeploymentProviderConnection,
+  DeploymentTarget,
+  DeploymentOperation,
+  DiscoveredVercelProject,
+  CreateDeploymentTargetInput,
+  TriggerDeploymentInput,
 } from "../types";
 import type { OnboardingCompletionPath } from "../onboarding/types";
 import type {
@@ -3638,6 +3644,107 @@ export class ApiClient {
     await this.fetch(`/api/projects/${projectId}/resources/${resourceId}`, {
       method: "DELETE",
     });
+  }
+
+  // Deployments
+  async listDeploymentConnections(wsId: string): Promise<DeploymentProviderConnection[]> {
+    return this.fetch<DeploymentProviderConnection[]>(
+      `/api/workspaces/${wsId}/deployment-providers/connections`,
+    );
+  }
+
+  async listDiscoveredVercelProjects(
+    wsId: string,
+    connectionId: string,
+  ): Promise<DiscoveredVercelProject[]> {
+    return this.fetch<DiscoveredVercelProject[]>(
+      `/api/workspaces/${wsId}/deployment-providers/connections/${connectionId}/projects`,
+    );
+  }
+
+  async listDeploymentTargets(
+    wsId: string,
+    projectId?: string,
+  ): Promise<DeploymentTarget[]> {
+    const q = projectId ? `?project_id=${projectId}` : "";
+    return this.fetch<DeploymentTarget[]>(`/api/workspaces/${wsId}/deployment-targets${q}`);
+  }
+
+  async createDeploymentTarget(
+    wsId: string,
+    data: CreateDeploymentTargetInput,
+  ): Promise<DeploymentTarget> {
+    return this.fetch<DeploymentTarget>(`/api/workspaces/${wsId}/deployment-targets`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateDeploymentTarget(
+    wsId: string,
+    targetId: string,
+    data: Partial<CreateDeploymentTargetInput>,
+  ): Promise<DeploymentTarget> {
+    return this.fetch<DeploymentTarget>(
+      `/api/workspaces/${wsId}/deployment-targets/${targetId}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(data),
+      },
+    );
+  }
+
+  async deleteDeploymentTarget(
+    wsId: string,
+    targetId: string,
+  ): Promise<void> {
+    await this.fetch(`/api/workspaces/${wsId}/deployment-targets/${targetId}`, {
+      method: "DELETE",
+    });
+  }
+
+  async listDeploymentOperations(
+    wsId: string,
+    targetId: string,
+  ): Promise<DeploymentOperation[]> {
+    return this.fetch<DeploymentOperation[]>(
+      `/api/workspaces/${wsId}/deployment-targets/${targetId}/operations`,
+    );
+  }
+
+  async getDeploymentOperation(
+    wsId: string,
+    operationId: string,
+  ): Promise<DeploymentOperation> {
+    return this.fetch<DeploymentOperation>(
+      `/api/workspaces/${wsId}/deployment-operations/${operationId}`,
+    );
+  }
+
+  async triggerDeployment(
+    wsId: string,
+    targetId: string,
+    data: TriggerDeploymentInput,
+  ): Promise<DeploymentOperation> {
+    return this.fetch<DeploymentOperation>(
+      `/api/workspaces/${wsId}/deployment-targets/${targetId}/deploy`,
+      {
+        method: "POST",
+        body: JSON.stringify(data),
+      },
+    );
+  }
+
+  async cancelDeployment(
+    wsId: string,
+    operationId: string,
+  ): Promise<DeploymentOperation> {
+    return this.fetch<DeploymentOperation>(
+      `/api/workspaces/${wsId}/deployment-operations/${operationId}/cancel`,
+      {
+        method: "POST",
+      },
+    );
   }
 
   // Labels

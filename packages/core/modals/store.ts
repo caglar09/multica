@@ -12,6 +12,8 @@ type ModalType =
   | "issue-add-child"
   | "issue-delete-confirm"
   | "issue-run-confirm"
+  | "production-deploy-confirm"
+  | "vercel-target-attach"
   | null;
 
 export type IssueLimitRecoveryReason = "issue_limit" | "autopilot_quota";

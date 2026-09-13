@@ -1,0 +1,170 @@
+import { describe, it, expect, vi } from "vitest";
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderWithI18n } from "../test/i18n";
+import { ProjectDeploymentsSection } from "./components/project-deployments-section";
+import type {
+  DeploymentTarget,
+  DeploymentOperation,
+} from "@multica/core/types";
+
+const mockMutateTrigger = vi.hoisted(() => vi.fn());
+const mockMutateCreate = vi.hoisted(() => vi.fn());
+
+vi.mock("@multica/core/hooks", () => ({
+  useWorkspaceId: () => "ws-test",
+}));
+
+vi.mock("@multica/core/deployments/mutations", () => ({
+  useCreateDeploymentTarget: () => ({
+    mutateAsync: mockMutateCreate,
+  }),
+  useTriggerDeployment: () => ({
+    mutate: mockMutateTrigger,
+    mutateAsync: mockMutateTrigger,
+  }),
+}));
+
+describe("ProjectDeploymentsSection", () => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+
+  const mockTargets: DeploymentTarget[] = [
+    {
+      id: "tgt_preview",
+      workspace_id: "ws-test",
+      name: "Preview Target",
+      environment: "preview",
+      connection_id: "conn_1",
+      config: { project_name: "web-app", framework: "nextjs" },
+      created_at: "2026-09-13T00:00:00Z",
+      updated_at: "2026-09-13T00:00:00Z",
+    },
+    {
+      id: "tgt_prod",
+      workspace_id: "ws-test",
+      name: "Production Target",
+      environment: "production",
+      connection_id: "conn_1",
+      config: { project_name: "web-app", framework: "nextjs" },
+      created_at: "2026-09-13T00:00:00Z",
+      updated_at: "2026-09-13T00:00:00Z",
+    },
+  ];
+
+  const mockOperations: DeploymentOperation[] = [
+    {
+      id: "op_1",
+      workspace_id: "ws-test",
+      target_id: "tgt_prod",
+      action: "deploy",
+      idempotency_key: "idemp_1",
+      status: "ready",
+      attempt_count: 1,
+      max_attempts: 3,
+      request: {
+        git_ref: "refs/heads/main",
+        commit_sha: "e33005fb816e642c2907b6953e19cb9",
+        environment: "production",
+        target_name: "Production Target",
+      },
+      evidence: {
+        url: "https://web-app-prod.vercel.app",
+        inspector_url: "https://vercel.com/team/web-app/deployments/dpl_1",
+      },
+      created_at: "2026-09-13T10:00:00Z",
+      updated_at: "2026-09-13T10:05:00Z",
+    },
+  ];
+
+  it("renders targets and recent deployment cards with external links", () => {
+    renderWithI18n(
+      <QueryClientProvider client={queryClient}>
+        <ProjectDeploymentsSection
+          projectId="p_1"
+          targets={mockTargets}
+          operations={mockOperations}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("Preview Target")).toBeInTheDocument();
+    expect(
+      screen.getAllByText("Production Target").length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(screen.getByTestId("external-deployment-url")).toHaveAttribute(
+      "href",
+      "https://web-app-prod.vercel.app",
+    );
+    expect(screen.getByTestId("external-dashboard-url")).toHaveAttribute(
+      "href",
+      "https://vercel.com/team/web-app/deployments/dpl_1",
+    );
+  });
+
+  it("triggers preview deployment immediately without modal", async () => {
+    const user = userEvent.setup();
+
+    renderWithI18n(
+      <QueryClientProvider client={queryClient}>
+        <ProjectDeploymentsSection
+          projectId="p_1"
+          targets={mockTargets}
+          operations={mockOperations}
+        />
+      </QueryClientProvider>,
+    );
+
+    const triggerPreviewBtn = screen.getByTestId("trigger-deploy-tgt_preview");
+    await user.click(triggerPreviewBtn);
+
+    expect(mockMutateTrigger).toHaveBeenCalledWith(
+      expect.objectContaining({
+        target_id: "tgt_preview",
+        environment: "preview",
+      }),
+    );
+  });
+
+  it("opens dedicated production confirmation dialog when triggering production deployment", async () => {
+    const user = userEvent.setup();
+
+    renderWithI18n(
+      <QueryClientProvider client={queryClient}>
+        <ProjectDeploymentsSection
+          projectId="p_1"
+          targets={mockTargets}
+          operations={mockOperations}
+        />
+      </QueryClientProvider>,
+    );
+
+    const triggerProdBtn = screen.getByTestId("trigger-deploy-tgt_prod");
+    await user.click(triggerProdBtn);
+
+    // Confirmation dialog should appear
+    expect(
+      screen.getByTestId("production-deploy-dialog-title"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("confirm-deploy-button")).toBeDisabled();
+
+    // Check checkbox
+    await user.click(screen.getByTestId("production-deploy-checkbox"));
+    expect(screen.getByTestId("confirm-deploy-button")).toBeEnabled();
+
+    // Confirm deploy
+    await user.click(screen.getByTestId("confirm-deploy-button"));
+
+    await waitFor(() => {
+      expect(mockMutateTrigger).toHaveBeenCalledWith(
+        expect.objectContaining({
+          target_id: "tgt_prod",
+          environment: "production",
+          approval_reference: expect.stringMatching(/^appr_/),
+        }),
+      );
+    });
+  });
+});

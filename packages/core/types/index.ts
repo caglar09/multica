@@ -331,3 +331,16 @@ export type {
   WorkspaceSubscriptionSeatReconcileResult,
   CreateWorkspaceSubscriptionPortalResponse,
 } from "./billing";
+export type {
+  DeploymentProvider,
+  DeploymentEnvironment,
+  DeploymentOperationStatus,
+  DeploymentProviderConnection,
+  VercelTargetConfig,
+  DeploymentTarget,
+  DeploymentOperation,
+  DiscoveredVercelProject,
+  DeploymentRecipe,
+  CreateDeploymentTargetInput,
+  TriggerDeploymentInput,
+} from "./deployment";
