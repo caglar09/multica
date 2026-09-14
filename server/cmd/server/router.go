@@ -425,6 +425,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		VCSIntegrationEnabled:    os.Getenv("MULTICA_VCS_INTEGRATION_ENABLED") == "true",
 		PublicURL:                strings.TrimRight(strings.TrimSpace(os.Getenv("MULTICA_PUBLIC_URL")), "/"),
 		AppURL:                   appURLFromEnv(),
+		VercelOAuthClientID:      strings.TrimSpace(os.Getenv("MULTICA_DEPLOYMENT_VERCEL_CLIENT_ID")),
+		VercelOAuthClientSecret:  strings.TrimSpace(os.Getenv("MULTICA_DEPLOYMENT_VERCEL_CLIENT_SECRET")),
+		VercelOAuthRedirectURL:   strings.TrimSpace(os.Getenv("MULTICA_DEPLOYMENT_VERCEL_OAUTH_REDIRECT_URL")),
 		TrustedProxies:           parseTrustedProxies(os.Getenv("MULTICA_TRUSTED_PROXIES")),
 		CloudURL:                 strings.TrimSpace(os.Getenv("MULTICA_CLOUD_URL")),
 		CloudTimeout:             35 * time.Second,
@@ -449,6 +452,20 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	h.TaskService.FeatureFlags = opts.FeatureFlags
 	h.TaskService.Metrics = opts.BusinessMetrics
 	h.IssueService.Metrics = opts.BusinessMetrics
+	if opts.BusinessMetrics != nil {
+		if provider, err := h.DeploymentProviders.Get("vercel"); err == nil {
+			if observable, ok := provider.(interface {
+				SetRequestObserver(func(string, string, time.Duration))
+			}); ok {
+				observable.SetRequestObserver(func(operation, result string, duration time.Duration) {
+					opts.BusinessMetrics.RecordDeploymentProviderRequest("vercel", operation, result, duration)
+					if result == "rate_limited" {
+						opts.BusinessMetrics.RecordDeploymentRateLimit("vercel", operation)
+					}
+				})
+			}
+		}
+	}
 	entitlementClient, entitlementErr := entitlement.New(entitlement.Config{
 		BaseURL:  signupConfig.CloudURL,
 		Observer: opts.BusinessMetrics,
@@ -1431,10 +1448,13 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// the connection id in the path selects the workspace, provider, and
 	// decryption secret.
 	r.Post("/api/webhooks/vcs/{connectionId}", h.HandleVCSWebhook)
-	// Deployment provider webhooks (e.g. Vercel, Render). Authenticated via
-	// provider-specific HMAC signature schemes before state mutation.
+	// Deployment provider webhooks use the per-connection canonical scope. They
+	// are authenticated via provider-specific HMAC signatures before mutation.
 	r.Post("/api/webhooks/deployments/{workspaceId}/{connectionId}", h.HandleDeploymentWebhook)
-	r.Post("/api/webhooks/deployments/{connectionId}", h.HandleDeploymentWebhook)
+	// Vercel redirects the browser here after the state-bound Cloud OAuth flow.
+	// It intentionally sits outside the session middleware; the one-time state
+	// record supplies workspace ownership and PKCE verifier binding.
+	r.Get("/api/integrations/deployment/vercel/callback", h.VercelOAuthCallback)
 	// Stripe webhook (no Multica auth — Stripe signs the raw body
 	// with a shared secret, the multica-cloud upstream verifies. We
 	// only forward the bytes + the Stripe-Signature header; see
@@ -1711,12 +1731,16 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// Deployment provider connections are admin-only because their
 					// credentials authorize access to external infrastructure.
 					r.Route("/deployment-providers", func(r chi.Router) {
+						r.Get("/vercel/oauth/start", h.StartVercelOAuth)
 						r.Route("/connections", func(r chi.Router) {
 							r.Get("/", h.ListDeploymentConnections)
 							r.Post("/", h.CreateDeploymentConnection)
 							r.Route("/{connectionId}", func(r chi.Router) {
 								r.Get("/", h.GetDeploymentConnection)
 								r.Post("/validate", h.ValidateDeploymentConnection)
+								r.Post("/oauth/refresh", h.RefreshVercelOAuthConnection)
+								r.Post("/oauth/revoke", h.RevokeVercelOAuthConnection)
+								r.Put("/webhook-secret", h.SetDeploymentWebhookSecret)
 								r.Delete("/", h.DeleteDeploymentConnection)
 								r.Get("/projects", h.ListDeploymentProviderTargets)
 								r.Get("/targets", h.ListDeploymentProviderTargets)
@@ -1731,6 +1755,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Route("/deployment-connections/{connectionId}", func(r chi.Router) {
 						r.Get("/", h.GetDeploymentConnection)
 						r.Post("/validate", h.ValidateDeploymentConnection)
+						r.Post("/oauth/refresh", h.RefreshVercelOAuthConnection)
+						r.Post("/oauth/revoke", h.RevokeVercelOAuthConnection)
+						r.Put("/webhook-secret", h.SetDeploymentWebhookSecret)
 						r.Delete("/", h.DeleteDeploymentConnection)
 						r.Get("/targets", h.ListDeploymentProviderTargets)
 						r.Post("/targets", h.CreateDeploymentProviderTarget)

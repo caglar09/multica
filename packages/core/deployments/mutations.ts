@@ -7,6 +7,7 @@ import type {
   TriggerDeploymentInput,
   PromoteDeploymentInput,
   RollbackDeploymentInput,
+  CreateDeploymentConnectionInput,
   DeploymentTarget,
   DeploymentOperation,
 } from "../types/deployment";
@@ -18,6 +19,23 @@ export function useCreateDeploymentTarget() {
   return useMutation({
     mutationFn: (data: CreateDeploymentTargetInput) =>
       api.createDeploymentTarget(wsId, data),
+    onSuccess: (newTarget) => {
+      qc.setQueryData<DeploymentTarget[]>(
+        deploymentKeys.targets(wsId, newTarget.project_id),
+        (old = []) => [...old, newTarget],
+      );
+      qc.invalidateQueries({ queryKey: deploymentKeys.targets(wsId) });
+    },
+  });
+}
+
+export function useCreateDeploymentProviderTarget() {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+
+  return useMutation({
+    mutationFn: (data: CreateDeploymentTargetInput) =>
+      api.createDeploymentProviderTarget(wsId, data.connection_id, data),
     onSuccess: (newTarget) => {
       qc.setQueryData<DeploymentTarget[]>(
         deploymentKeys.targets(wsId, newTarget.project_id),
@@ -145,6 +163,20 @@ export function useDisconnectDeploymentConnection() {
   return useMutation({
     mutationFn: (connectionId: string) =>
       api.disconnectDeploymentConnection(wsId, connectionId),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: deploymentKeys.connections(wsId) });
+      qc.invalidateQueries({ queryKey: deploymentKeys.targets(wsId) });
+    },
+  });
+}
+
+export function useCreateDeploymentConnection() {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+
+  return useMutation({
+    mutationFn: (data: CreateDeploymentConnectionInput) =>
+      api.createDeploymentConnection(wsId, data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: deploymentKeys.connections(wsId) });
       qc.invalidateQueries({ queryKey: deploymentKeys.targets(wsId) });

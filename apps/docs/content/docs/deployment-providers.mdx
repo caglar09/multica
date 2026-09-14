@@ -29,7 +29,7 @@ On Multica Cloud, Vercel connects through the official Vercel Integration flow.
 1. Go to the [Vercel Integrations Console](https://vercel.com/dashboard/integrations/console).
 2. Create a new Integration with the following settings:
    - **Redirect URI:** `https://app.multica.ai/api/integrations/deployment/vercel/callback`
-   - **Webhook URL:** `https://app.multica.ai/api/integrations/deployment/vercel/webhook`
+   - **Webhook URL:** `/api/webhooks/deployments/{workspaceId}/{connectionId}` (use the exact URL returned for the connection)
    - **Permissions:** Deployments (Read/Write), Projects (Read), Teams (Read), User (Read).
 3. Subscribe to deployment webhook events: `deployment.created`, `deployment.building`, `deployment.ready`, `deployment.error`, `deployment.canceled`.
 
@@ -40,7 +40,6 @@ Configure your Multica Cloud backend instances:
 ```bash
 MULTICA_DEPLOYMENT_VERCEL_CLIENT_ID="oac_xxxxxxxxxxxx"
 MULTICA_DEPLOYMENT_VERCEL_CLIENT_SECRET="sec_xxxxxxxxxxxx"
-MULTICA_DEPLOYMENT_VERCEL_WEBHOOK_SECRET="whsec_xxxxxxxxxxxx"
 MULTICA_DEPLOYMENT_SECRETBOX_KEY_V1="<32-byte-hex-encoded-key>"
 ```
 
@@ -68,7 +67,7 @@ Self-hosted Multica instances can connect to Vercel without creating an OAuth Ma
 
 1. In your self-hosted Multica workspace, navigate to **Settings → Integrations → Deployment Providers**.
 2. Click **Connect Vercel** and select **Personal Access Token (PAT)**.
-3. Enter your connection name, paste the token, and optionally provide your Team ID / Slug.
+3. Enter your connection name, paste the token, provide the Vercel webhook signing secret, and optionally provide your Team ID / Slug.
 4. Click **Verify & Connect**. Multica validates your token with Vercel before storing it.
 
 <Callout type="info">
@@ -82,12 +81,9 @@ To receive push status notifications for self-hosted instances:
 1. In Vercel, navigate to your Project or Team Settings → **Webhooks**.
 2. Create a webhook pointing to:
    ```text
-   https://<your-multica-domain>/api/integrations/deployment/vercel/webhook
+   https://<your-multica-domain>/api/webhooks/deployments/{workspaceId}/{connectionId}
    ```
-3. Set the webhook signing secret in your server environment:
-   ```bash
-   MULTICA_DEPLOYMENT_VERCEL_WEBHOOK_SECRET="whsec_xxxxxxxxxxxx"
-   ```
+3. Enter the webhook signing secret in the connection form. Multica seals it separately from the PAT and never returns it.
 
 ---
 

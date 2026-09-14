@@ -2,6 +2,7 @@
 
 import { Sparkles, SlidersHorizontal } from "lucide-react";
 import { FRAMEWORK_RECIPES } from "@multica/core/deployments/recipes";
+import type { RepositoryAnalysis } from "@multica/core/deployments/recipes";
 import type { DeploymentRecipe } from "@multica/core/types";
 import type { VercelTargetConfig } from "@multica/core/types";
 import { Input } from "@multica/ui/components/ui/input";
@@ -15,6 +16,7 @@ export interface DeploymentRecipeSuggestionsProps {
   onSelectRecipe: (recipe: DeploymentRecipe) => void;
   config: VercelTargetConfig;
   onChangeConfig: (newConfig: VercelTargetConfig) => void;
+  analysis?: RepositoryAnalysis;
   disabled?: boolean;
 }
 
@@ -23,6 +25,7 @@ export function DeploymentRecipeSuggestions({
   onSelectRecipe,
   config,
   onChangeConfig,
+  analysis,
   disabled = false,
 }: DeploymentRecipeSuggestionsProps) {
   const { t } = useT("projects");
@@ -63,6 +66,36 @@ export function DeploymentRecipeSuggestions({
         <p className="text-xs text-muted-foreground">
           {t(($) => $.deployments.recipe_subtitle)}
         </p>
+        {analysis ? (
+          <div className="flex flex-col gap-2" data-testid="repository-analysis">
+            <p className="text-xs text-muted-foreground">
+              Detected <strong>{analysis.recipe.name}</strong> in
+              <code className="ml-1">{analysis.rootDirectory}</code>.
+            </p>
+            {analysis.environmentVariableNames.length > 0 ? (
+              <p
+                className="text-xs text-muted-foreground"
+                data-testid="environment-variable-names"
+              >
+                Required environment variable names: {analysis.environmentVariableNames.join(", ")}
+              </p>
+            ) : null}
+            {analysis.warnings.length > 0 ? (
+              <div
+                role="alert"
+                className="flex flex-col gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-900 dark:text-amber-200"
+                data-testid="recipe-suitability-warnings"
+              >
+                <span className="font-medium">
+                  Review Vercel suitability before saving.
+                </span>
+                {analysis.warnings.map((warning) => (
+                  <span key={warning.code}>• {warning.message}</span>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
         {/* Clickable recipe suggestions */}
         <div

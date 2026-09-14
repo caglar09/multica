@@ -4,17 +4,32 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 )
 
 var (
-	ErrCapabilityUnsupported  = errors.New("provider capability unsupported")
-	ErrProviderNotFound       = errors.New("deployment provider not found")
-	ErrTerminalStateImmutable = errors.New("terminal deployment state cannot be modified")
-	ErrOutOfOrderTransition   = errors.New("out-of-order provider event ignored")
+	ErrCapabilityUnsupported              = errors.New("provider capability unsupported")
+	ErrTargetCreationConfirmationRequired = errors.New("target creation requires confirmation")
+	ErrProviderNotFound                   = errors.New("deployment provider not found")
+	ErrTerminalStateImmutable             = errors.New("terminal deployment state cannot be modified")
+	ErrOutOfOrderTransition               = errors.New("out-of-order provider event ignored")
 )
+
+// RetryableProviderError and FinalProviderError let the generic engine persist
+// transient versus terminal provider failures without inspecting vendor
+// payloads. Adapters wrap errors with the appropriate classification.
+type RetryableProviderError struct{ Err error }
+
+func (e *RetryableProviderError) Error() string { return fmt.Sprint(e.Err) }
+func (e *RetryableProviderError) Unwrap() error { return e.Err }
+
+type FinalProviderError struct{ Err error }
+
+func (e *FinalProviderError) Error() string { return fmt.Sprint(e.Err) }
+func (e *FinalProviderError) Unwrap() error { return e.Err }
 
 // CapabilitySet defines the granular feature set supported by a deployment provider.
 type CapabilitySet struct {
@@ -81,12 +96,19 @@ type CreateTargetRequest struct {
 	Name          string          `json:"name"`
 	Environment   string          `json:"environment"`
 	Repository    string          `json:"repository"`
+	Branch        string          `json:"branch,omitempty"`
 	Framework     string          `json:"framework,omitempty"`
 	RootDirectory string          `json:"root_directory,omitempty"`
 	BuildCommand  string          `json:"build_command,omitempty"`
 	Confirmed     bool            `json:"confirmed"`
 	Confirm       bool            `json:"confirm,omitempty"`
 	Config        json.RawMessage `json:"config,omitempty"`
+}
+
+// TargetDeleter is implemented by providers that can compensate a remote
+// target when local persistence fails after creation.
+type TargetDeleter interface {
+	DeleteTarget(ctx context.Context, conn ProviderConnection, creds ConnectionCredentials, externalID string) error
 }
 
 // DeploymentRequest carries instructions to trigger a source revision deployment.

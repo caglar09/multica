@@ -390,6 +390,7 @@ export type {
   DeploymentOperationStatus,
   CapabilitySet,
   DeploymentProviderConnection,
+  CreateDeploymentConnectionInput,
   VercelTargetConfig,
   DeploymentTarget,
   DeploymentOperation,

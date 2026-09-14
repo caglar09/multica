@@ -12,6 +12,7 @@ func TestCanTransition(t *testing.T) {
 		want bool
 	}{
 		{name: "queued dispatches", from: StatusQueued, to: StatusDispatching, want: true},
+		{name: "queued fails", from: StatusQueued, to: StatusFailed, want: true},
 		{name: "queued cancels", from: StatusQueued, to: StatusCanceled, want: true},
 		{name: "dispatch starts running", from: StatusDispatching, to: StatusRunning, want: true},
 		{name: "dispatch retries", from: StatusDispatching, to: StatusRetryWait, want: true},

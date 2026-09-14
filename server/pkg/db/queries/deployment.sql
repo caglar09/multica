@@ -1,6 +1,6 @@
 -- name: CreateDeploymentProviderConnection :one
-INSERT INTO deployment_provider_connection (id, workspace_id, provider, name, secret_ref, config, enabled)
-VALUES (COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()), $1, $2, $3, sqlc.narg('secret_ref'), $4, $5)
+INSERT INTO deployment_provider_connection (id, workspace_id, provider, name, secret_ref, webhook_secret_ref, config, enabled)
+VALUES (COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()), $1, $2, $3, sqlc.narg('secret_ref'), sqlc.narg('webhook_secret_ref'), $4, $5)
 RETURNING *;
 
 -- name: ListDeploymentProviderConnections :many
@@ -11,7 +11,7 @@ SELECT * FROM deployment_provider_connection WHERE workspace_id = $1 AND id = $2
 
 -- name: UpdateDeploymentProviderConnection :one
 UPDATE deployment_provider_connection
-SET name = $3, secret_ref = sqlc.narg('secret_ref'), config = $4, enabled = $5, updated_at = now()
+SET name = $3, secret_ref = sqlc.narg('secret_ref'), webhook_secret_ref = sqlc.narg('webhook_secret_ref'), config = $4, enabled = $5, updated_at = now()
 WHERE workspace_id = $1 AND id = $2
 RETURNING *;
 

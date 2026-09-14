@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	deployment "github.com/multica-ai/multica/server/internal/deployment"
+	providers "github.com/multica-ai/multica/server/internal/integrations/deployment"
 	"github.com/multica-ai/multica/server/internal/util/secretbox"
 )
 
@@ -39,10 +40,10 @@ func TestHandlerSecurity_ZeroCredentialExposureInResponses(t *testing.T) {
 		"provider": "fake",
 		"name": "Audit Conn",
 		"token": "` + rawSecret + `",
+		"webhook_secret": "whsec_dont_leak_me",
 		"config": {
 			"team_id": "team_secure",
-			"api_key": "` + rawSecret + `",
-			"webhook_secret": "whsec_dont_leak_me"
+			"api_key": "` + rawSecret + `"
 		}
 	}`)
 
@@ -65,10 +66,14 @@ func TestHandlerSecurity_ZeroCredentialExposureInResponses(t *testing.T) {
 	}
 
 	var connResp struct {
-		ID string `json:"id"`
+		ID         string `json:"id"`
+		WebhookURL string `json:"webhook_url"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &connResp); err != nil {
 		t.Fatalf("failed to parse connection create response: %v", err)
+	}
+	if connResp.WebhookURL != "/api/webhooks/deployments/"+wsID+"/"+connResp.ID {
+		t.Fatalf("connection returned non-canonical webhook URL: %q", connResp.WebhookURL)
 	}
 
 	// 2. Get connection via handler
@@ -147,18 +152,22 @@ func TestHandlerSecurity_InvalidWebhookReturns401WithoutDBUpdate(t *testing.T) {
 	wsID := uuid.New()
 	webhookSecret := "whsec_strict_handler_secret_123"
 
-	// Store connection with webhook_secret in config
-	sealedCreds, _ := kr.Seal([]byte(`{"token":"pat_test","webhook_secret":"` + webhookSecret + `"}`))
+	sealedCreds, _ := kr.Seal([]byte(`pat_test`))
 	secretRef := base64.StdEncoding.EncodeToString(sealedCreds)
+	sealedWebhook, _ := kr.Seal([]byte(webhookSecret))
+	webhookSecretRef := base64.StdEncoding.EncodeToString(sealedWebhook)
+	h.DeploymentProviders = providers.NewRegistry()
+	_ = h.DeploymentProviders.Register(providers.NewVercelProvider(""))
 
 	conn, err := repo.CreateProviderConnection(ctx, deployment.CreateProviderConnectionInput{
-		ID:          uuid.New(),
-		WorkspaceID: wsID,
-		Provider:    "fake",
-		Name:        "Webhook Conn",
-		SecretRef:   &secretRef,
-		Config:      json.RawMessage(`{"webhook_secret":"` + webhookSecret + `"}`),
-		Enabled:     true,
+		ID:               uuid.New(),
+		WorkspaceID:      wsID,
+		Provider:         "vercel",
+		Name:             "Webhook Conn",
+		SecretRef:        &secretRef,
+		WebhookSecretRef: &webhookSecretRef,
+		Config:           json.RawMessage(`{}`),
+		Enabled:          true,
 	})
 	if err != nil {
 		t.Fatalf("CreateProviderConnection failed: %v", err)
@@ -252,6 +261,7 @@ func TestHandlerSecurity_DatabaseEncryptionAtRest(t *testing.T) {
 		"provider": "fake",
 		"name": "Rest Encryption Conn",
 		"token": "` + rawSecret + `",
+		"webhook_secret": "rest_webhook_secret",
 		"config": {"team_id":"team_1"}
 	}`)
 
@@ -294,6 +304,24 @@ func TestHandlerSecurity_DatabaseEncryptionAtRest(t *testing.T) {
 	}
 	if rawCiphertext[1] != 1 {
 		t.Fatalf("expected Key ID 1, got %d", rawCiphertext[1])
+	}
+	if storedConn.WebhookSecretRef == nil {
+		t.Fatalf("stored WebhookSecretRef is nil")
+	}
+	webhookCiphertext, err := base64.StdEncoding.DecodeString(*storedConn.WebhookSecretRef)
+	if err != nil || len(webhookCiphertext) < 30 {
+		t.Fatalf("webhook secret is not sealed: %v", err)
+	}
+	if bytes.Equal(rawCiphertext, webhookCiphertext) {
+		t.Fatalf("provider credential and webhook secret share ciphertext")
+	}
+	openedPAT, err := kr.Open(rawCiphertext)
+	if err != nil || string(openedPAT) != rawSecret {
+		t.Fatalf("provider credential did not round-trip independently")
+	}
+	openedWebhook, err := kr.Open(webhookCiphertext)
+	if err != nil || string(openedWebhook) != "rest_webhook_secret" {
+		t.Fatalf("webhook secret did not round-trip independently")
 	}
 }
 

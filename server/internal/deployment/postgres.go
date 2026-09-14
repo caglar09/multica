@@ -16,16 +16,19 @@ import (
 // DBTX is the executor accepted by sqlc-generated queries.
 type DBTX = db.DBTX
 
-type PostgresRepository struct{ queries *db.Queries }
+type PostgresRepository struct {
+	queries *db.Queries
+	conn    DBTX
+}
 
 func NewPostgresRepository(conn DBTX) *PostgresRepository {
-	return &PostgresRepository{queries: db.New(conn)}
+	return &PostgresRepository{queries: db.New(conn), conn: conn}
 }
 
 func (r *PostgresRepository) CreateProviderConnection(ctx context.Context, in CreateProviderConnectionInput) (ProviderConnection, error) {
 	row, err := r.queries.CreateDeploymentProviderConnection(ctx, db.CreateDeploymentProviderConnectionParams{
 		WorkspaceID: pgUUID(in.WorkspaceID), Provider: in.Provider, Name: in.Name,
-		SecretRef: pgText(in.SecretRef), Config: jsonBytes(in.Config), Enabled: in.Enabled, ID: pgUUID(in.ID),
+		SecretRef: pgText(in.SecretRef), WebhookSecretRef: pgText(in.WebhookSecretRef), Config: jsonBytes(in.Config), Enabled: in.Enabled, ID: pgUUID(in.ID),
 	})
 	return mapProviderConnection(row), mapQueryError(err)
 }
@@ -49,7 +52,7 @@ func (r *PostgresRepository) GetProviderConnection(ctx context.Context, workspac
 
 func (r *PostgresRepository) UpdateProviderConnection(ctx context.Context, in UpdateProviderConnectionInput) (ProviderConnection, error) {
 	row, err := r.queries.UpdateDeploymentProviderConnection(ctx, db.UpdateDeploymentProviderConnectionParams{
-		WorkspaceID: pgUUID(in.WorkspaceID), ID: pgUUID(in.ID), Name: in.Name, SecretRef: pgText(in.SecretRef), Config: jsonBytes(in.Config), Enabled: in.Enabled,
+		WorkspaceID: pgUUID(in.WorkspaceID), ID: pgUUID(in.ID), Name: in.Name, SecretRef: pgText(in.SecretRef), WebhookSecretRef: pgText(in.WebhookSecretRef), Config: jsonBytes(in.Config), Enabled: in.Enabled,
 	})
 	return mapProviderConnection(row), mapQueryError(err)
 }
@@ -158,6 +161,38 @@ func (r *PostgresRepository) GetOperationByProviderOperation(ctx context.Context
 }
 
 func (r *PostgresRepository) ListNonTerminalOperations(ctx context.Context, workspaceID string) ([]Operation, error) {
+	if strings.TrimSpace(workspaceID) == "" {
+		rows, err := r.conn.Query(ctx, `
+			SELECT id, workspace_id, target_id, action, idempotency_key, status,
+			       attempt_count, max_attempts, next_attempt_at, lease_owner,
+			       lease_expires_at, provider_operation_id, request, evidence,
+			       last_error, revision, created_at, updated_at, source_revision,
+			       environment, operation_kind, approval_reference
+			FROM deployment_operation
+			WHERE status NOT IN ('ready', 'succeeded', 'failed', 'cancelled', 'canceled')`)
+		if err != nil {
+			return nil, mapQueryError(err)
+		}
+		defer rows.Close()
+		out := make([]Operation, 0)
+		for rows.Next() {
+			var row db.DeploymentOperation
+			if err := rows.Scan(
+				&row.ID, &row.WorkspaceID, &row.TargetID, &row.Action, &row.IdempotencyKey, &row.Status,
+				&row.AttemptCount, &row.MaxAttempts, &row.NextAttemptAt, &row.LeaseOwner,
+				&row.LeaseExpiresAt, &row.ProviderOperationID, &row.Request, &row.Evidence,
+				&row.LastError, &row.Revision, &row.CreatedAt, &row.UpdatedAt, &row.SourceRevision,
+				&row.Environment, &row.OperationKind, &row.ApprovalReference,
+			); err != nil {
+				return nil, mapQueryError(err)
+			}
+			out = append(out, mapOperation(row))
+		}
+		if err := rows.Err(); err != nil {
+			return nil, mapQueryError(err)
+		}
+		return out, nil
+	}
 	rows, err := r.queries.ListNonTerminalDeploymentOperations(ctx, parseID(workspaceID))
 	if err != nil {
 		return nil, mapQueryError(err)
@@ -234,7 +269,7 @@ func (r *PostgresRepository) ListEvents(ctx context.Context, workspaceID, operat
 }
 
 func mapProviderConnection(row db.DeploymentProviderConnection) ProviderConnection {
-	return ProviderConnection{ID: uuidFromPG(row.ID), WorkspaceID: uuidFromPG(row.WorkspaceID), Provider: row.Provider, Name: row.Name, SecretRef: stringFromPG(row.SecretRef), Config: cloneJSON(row.Config), Enabled: row.Enabled, CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time}
+	return ProviderConnection{ID: uuidFromPG(row.ID), WorkspaceID: uuidFromPG(row.WorkspaceID), Provider: row.Provider, Name: row.Name, SecretRef: stringFromPG(row.SecretRef), WebhookSecretRef: stringFromPG(row.WebhookSecretRef), Config: cloneJSON(row.Config), Enabled: row.Enabled, CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time}
 }
 func mapTarget(row db.DeploymentTarget) Target {
 	return Target{ID: uuidFromPG(row.ID), WorkspaceID: uuidFromPG(row.WorkspaceID), ConnectionID: uuidFromPG(row.ConnectionID), Name: row.Name, Environment: row.Environment, ExternalID: stringFromPG(row.ExternalID), Config: cloneJSON(row.Config), CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time}

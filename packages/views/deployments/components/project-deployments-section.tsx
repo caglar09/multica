@@ -19,9 +19,12 @@ import type {
   DeploymentProviderConnection,
   DiscoveredVercelProject,
   CreateDeploymentTargetInput,
+  GithubRepoResourceRef,
 } from "@multica/core/types";
+import type { RepositoryMetadata } from "@multica/core/deployments/recipes";
 import {
   useCreateDeploymentTarget,
+  useCreateDeploymentProviderTarget,
   useTriggerDeployment,
   usePromoteDeployment,
   useRollbackDeployment,
@@ -30,7 +33,9 @@ import {
 import {
   deploymentTargetsOptions,
   deploymentConnectionsOptions,
+  discoveredVercelProjectsOptions,
 } from "@multica/core/deployments/queries";
+import { projectResourcesOptions } from "@multica/core/projects";
 import { useT } from "../../i18n";
 import { DeploymentDetailCard } from "./deployment-detail-card";
 import { VercelTargetAttachDialog } from "./vercel-target-attach-dialog";
@@ -44,6 +49,7 @@ export interface ProjectDeploymentsSectionProps {
   operations?: DeploymentOperation[];
   connections?: DeploymentProviderConnection[];
   discoveredProjects?: DiscoveredVercelProject[];
+  repositoryMetadata?: RepositoryMetadata;
   currentCommitSha?: string;
   currentGitRef?: string;
   currentCommitMessage?: string;
@@ -55,7 +61,8 @@ export function ProjectDeploymentsSection({
   targets: propTargets,
   operations: propOperations,
   connections: propConnections,
-  discoveredProjects = [],
+  discoveredProjects: propDiscoveredProjects,
+  repositoryMetadata,
   currentCommitSha = "e33005fb816e642c2907b695",
   currentGitRef = "main",
   currentCommitMessage = "feat: deployment providers core integration",
@@ -69,6 +76,19 @@ export function ProjectDeploymentsSection({
     enabled: !propTargets && !!wsId && !!projectId,
   });
   const targets = propTargets ?? queriedTargets.data ?? [];
+
+  const projectResources = useQuery({
+    ...projectResourcesOptions(wsId, projectId),
+    enabled: !!wsId && !!projectId,
+  });
+  const githubResource = projectResources.data?.find(
+    (resource) => resource.resource_type === "github_repo",
+  );
+  const githubRef = githubResource?.resource_ref as
+    | GithubRepoResourceRef
+    | undefined;
+  const repository = githubRef?.url;
+  const defaultBranch = githubRef?.ref ?? githubRef?.default_branch_hint ?? "main";
 
   const queriedConnections = useQuery({
     ...deploymentConnectionsOptions(wsId),
@@ -92,6 +112,7 @@ export function ProjectDeploymentsSection({
   } | null>(null);
 
   const createTargetMutation = useCreateDeploymentTarget();
+  const createProviderTargetMutation = useCreateDeploymentProviderTarget();
   const triggerDeployMutation = useTriggerDeployment();
   const promoteMutation = usePromoteDeployment();
   const rollbackMutation = useRollbackDeployment();
@@ -99,7 +120,13 @@ export function ProjectDeploymentsSection({
 
   const vercelConnection =
     connections.find((c) => c.provider === "vercel") || connections[0];
-  const connectionId = vercelConnection?.id || "conn_default_vercel";
+  const connectionId = vercelConnection?.id ?? "";
+  const queriedDiscoveredProjects = useQuery({
+    ...discoveredVercelProjectsOptions(wsId, connectionId),
+    enabled: !propDiscoveredProjects && !!connectionId,
+  });
+  const discoveredProjects =
+    propDiscoveredProjects ?? queriedDiscoveredProjects.data ?? [];
 
   const handleTriggerDeploy = (target: DeploymentTarget) => {
     if (target.environment === "production") {
@@ -129,10 +156,12 @@ export function ProjectDeploymentsSection({
   };
 
   const handleAttachSubmit = async (input: CreateDeploymentTargetInput) => {
-    await createTargetMutation.mutateAsync({
-      ...input,
-      project_id: projectId,
-    });
+    const data = { ...input, project_id: projectId };
+    if (input.create_new) {
+      await createProviderTargetMutation.mutateAsync(data);
+      return;
+    }
+    await createTargetMutation.mutateAsync(data);
   };
 
   return (
@@ -327,7 +356,10 @@ export function ProjectDeploymentsSection({
         onOpenChange={setAttachOpen}
         connectionId={connectionId}
         projectId={projectId}
+        repository={repository}
+        repositoryMetadata={repositoryMetadata}
         discoveredProjects={discoveredProjects}
+        defaultBranch={defaultBranch}
         onSubmitTarget={handleAttachSubmit}
       />
 

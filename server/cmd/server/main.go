@@ -797,6 +797,9 @@ func main() {
 	if err := schedulerMgr.Register(scheduler.PluginHookScheduleDispatchJob(queries, h.PluginService)); err != nil {
 		slog.Warn("scheduler: failed to register plugin_hook_schedule_dispatch job", "error", err)
 	}
+	if err := schedulerMgr.Register(scheduler.DeploymentOperationReconciliationJob(h)); err != nil {
+		slog.Warn("scheduler: failed to register deployment operation reconciliation job", "error", err)
+	}
 	go func() {
 		_ = schedulerMgr.Run(sweepCtx)
 	}()

@@ -37,15 +37,16 @@ func (s OperationStatus) IsTerminal() bool {
 }
 
 type ProviderConnection struct {
-	ID          uuid.UUID
-	WorkspaceID uuid.UUID
-	Provider    string
-	Name        string
-	SecretRef   *string
-	Config      json.RawMessage
-	Enabled     bool
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID               uuid.UUID
+	WorkspaceID      uuid.UUID
+	Provider         string
+	Name             string
+	SecretRef        *string
+	WebhookSecretRef *string
+	Config           json.RawMessage
+	Enabled          bool
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 type Target struct {
@@ -100,13 +101,14 @@ type Event struct {
 }
 
 type CreateProviderConnectionInput struct {
-	ID          uuid.UUID
-	WorkspaceID uuid.UUID
-	Provider    string
-	Name        string
-	SecretRef   *string
-	Config      json.RawMessage
-	Enabled     bool
+	ID               uuid.UUID
+	WorkspaceID      uuid.UUID
+	Provider         string
+	Name             string
+	SecretRef        *string
+	WebhookSecretRef *string
+	Config           json.RawMessage
+	Enabled          bool
 }
 
 type CreateTargetInput struct {
@@ -134,12 +136,13 @@ type CreateOperationInput struct {
 }
 
 type UpdateProviderConnectionInput struct {
-	ID          uuid.UUID
-	WorkspaceID uuid.UUID
-	Name        string
-	SecretRef   *string
-	Config      json.RawMessage
-	Enabled     bool
+	ID               uuid.UUID
+	WorkspaceID      uuid.UUID
+	Name             string
+	SecretRef        *string
+	WebhookSecretRef *string
+	Config           json.RawMessage
+	Enabled          bool
 }
 
 type UpdateTargetInput struct {

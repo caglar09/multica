@@ -15,42 +15,42 @@ This guide details the setup instructions for:
 
 ---
 
-## 2. Multica Cloud: OAuth 2.0 Integration Setup
+## 2. Multica Cloud: Vercel Sign in with Vercel OAuth Setup
 
-For Multica Cloud instances, Vercel connects seamlessly via the Vercel Integrations Marketplace using OAuth 2.0.
+For Multica Cloud instances, Vercel connects through Vercel's Authorization
+Server (Sign in with Vercel). This is a connectable OAuth application, not a
+Vercel Marketplace native integration.
 
-### 2.1 Registering the Vercel Integration Partner App
+### 2.1 Registering the Vercel OAuth App
 
-1. Log in to your [Vercel Dashboard](https://vercel.com/dashboard) and navigate to **Integrations Console** -> **Create Integration**.
-2. Fill out the application details:
-   - **Integration Name:** `Multica Cloud Deployment Connector`
-   - **Homepage URL:** `https://multica.ai`
-   - **Icon & Description:** Upload standard Multica branding assets.
-3. Configure the **OAuth Settings**:
-   - **Redirect URI:** `https://app.multica.ai/api/integrations/deployment/vercel/callback`
-   - **Scopes:** `deployments:read`, `deployments:write`, `projects:read`, `teams:read`, `user:read`.
-4. Configure the **Webhook Ingestion**:
-   - **Webhook URL:** `https://app.multica.ai/api/integrations/deployment/vercel/webhook`
-   - **Events Subscribed:**
-     - `deployment.created`
-     - `deployment.building`
-     - `deployment.ready`
-     - `deployment.error`
-     - `deployment.canceled`
-5. Note the generated credentials:
-   - **Client ID**
-   - **Client Secret**
-   - **Webhook Secret** (HMAC signing secret)
+1. In the Vercel team that owns the app, open **Settings → Apps → Create**.
+2. Choose a server-side client authentication method such as
+   `client_secret_basic`, then generate a client secret.
+3. Register the exact callback URL configured for Multica. For the managed
+   service this is normally:
+   `https://app.multica.ai/api/integrations/deployment/vercel/callback`.
+   The URL must also be supplied to Multica through
+   `MULTICA_DEPLOYMENT_VERCEL_OAUTH_REDIRECT_URL`; Multica never derives it
+   from request `Host` headers.
+4. Enable only the documented Sign in with Vercel permissions required by
+   this flow: `openid`, `email`, `profile`, and `offline_access`.
+5. Note the generated **Client ID** and **Client Secret**. The OAuth token
+   response is stored encrypted by Multica and is never returned to the UI.
+
+Sign in with Vercel does not provision a deployment webhook signing secret.
+If webhook ingestion is needed, configure the provider-side secret separately
+and save it through the connection's dedicated webhook-secret action. It is
+sealed independently from the OAuth access/refresh token envelope.
 
 ### 2.2 Configuring Cloud Server Environment Variables
 
 On the Multica Cloud backend instances, set the following environment variables:
 
 ```bash
-# Vercel OAuth Credentials
+# Vercel OAuth Credentials (not enabled in the self-hosted PAT flow)
 MULTICA_DEPLOYMENT_VERCEL_CLIENT_ID="oac_xxxxxxxxxxxx"
 MULTICA_DEPLOYMENT_VERCEL_CLIENT_SECRET="sec_xxxxxxxxxxxx"
-MULTICA_DEPLOYMENT_VERCEL_WEBHOOK_SECRET="whsec_xxxxxxxxxxxx"
+MULTICA_DEPLOYMENT_VERCEL_OAUTH_REDIRECT_URL="https://app.multica.ai/api/integrations/deployment/vercel/callback"
 
 # Cryptographic KeyRing (AES-256-GCM SecretBox)
 # Format: 32-byte hex-encoded string (64 hex characters)
@@ -61,9 +61,10 @@ MULTICA_DEPLOYMENT_SECRETBOX_KEY_V1="0123456789abcdef0123456789abcdef0123456789a
 
 1. A workspace owner or administrator navigates to **Settings → Integrations → Deployment Providers**.
 2. Click **Connect Vercel**.
-3. The user is redirected to `vercel.com` to select their personal account or team and authorize Multica.
-4. Upon approval, Vercel redirects back to Multica's callback endpoint.
-5. Multica seals the access token and refresh token into PostgreSQL using `crypto/secretbox` (Key ID `1`) and validates the connection before marking it `active`.
+3. The user is redirected to `vercel.com/oauth/authorize` with a one-time state and S256 PKCE challenge.
+4. Upon approval, Vercel redirects back to the registered callback endpoint.
+5. Multica exchanges the code at `https://api.vercel.com/login/oauth/token`, seals the rotating access/refresh token pair into PostgreSQL, and validates the connection before marking it `active`.
+6. Refresh uses the same token endpoint with `grant_type=refresh_token`; revocation uses `https://api.vercel.com/login/oauth/token/revoke`. Neither operation returns credentials to the client.
 
 ---
 
@@ -90,6 +91,7 @@ Self-hosted Multica instances operate in private or single-tenant environments a
 4. Input the configuration:
    - **Connection Name:** e.g., `Engineering Production Vercel`
    - **Personal Access Token:** Paste `vercel_tok_...`
+   - **Webhook Signing Secret:** Paste the secret configured for the Vercel webhook
    - **Team ID / Slug (Optional):** Enter your team ID (e.g. `team_xxxx`) if deploying on behalf of a Vercel Team.
 5. Click **Verify & Connect**.
    - Multica performs a real-time pre-flight handshake with Vercel's `/v2/user` and `/v2/teams` endpoints.
@@ -101,14 +103,9 @@ To receive real-time build updates without relying entirely on polling reconcili
 
 1. In your Vercel Project (or Team Settings), open **Settings → Webhooks**.
 2. Click **Create Webhook**.
-3. **Endpoint URL:** `https://<your-multica-domain>/api/integrations/deployment/vercel/webhook`
+3. **Endpoint URL:** `https://<your-multica-domain>/api/webhooks/deployments/{workspaceId}/{connectionId}`
 4. **Events:** Check `Deployment Created`, `Deployment Building`, `Deployment Ready`, `Deployment Error`, and `Deployment Canceled`.
-5. Copy the generated **Webhook Secret**.
-6. On your self-hosted server, configure:
-   ```bash
-   MULTICA_DEPLOYMENT_VERCEL_WEBHOOK_SECRET="whsec_xxxxxxxxxxxx"
-   ```
-   Or supply the secret during connection creation in the Multica UI.
+5. Use the connection form's **Webhook Signing Secret** field. Multica seals it separately from the PAT and never returns it.
 
 ---
 
