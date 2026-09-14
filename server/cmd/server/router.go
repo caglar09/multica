@@ -96,6 +96,7 @@ var corsExposedHeaders = []string{
 	"X-Request-ID",
 	handler.HeaderCommentsTruncated,
 	handler.HeaderTimelineTruncated,
+	handler.HeaderActiveRunsTruncated,
 }
 
 func registerPluginActionRoutes(r chi.Router, h *handler.Handler) {
@@ -207,7 +208,7 @@ func normalizeServerVersion(v string) string {
 // path Redis client, not the realtime relay's blocking read client. A nil rdb
 // keeps the default in-memory stores which are fine for single-node dev and
 // tests.
-func NewRouter(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus, analyticsClient analytics.Client, rdb *redis.Client) chi.Router {
+func NewRouter(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus, analyticsClient analytics.Client, rdb redis.UniversalClient) chi.Router {
 	r, _ := NewRouterWithOptions(pool, hub, bus, analyticsClient, rdb, RouterOptions{})
 	return r
 }
@@ -218,7 +219,7 @@ type RouterOptions struct {
 	ChannelLeaseMetrics *obsmetrics.ChannelLeaseMetrics
 	// ChannelLeaseRedis is a dedicated non-blocking Redis client/pool. It is
 	// required only when CHANNEL_WS_LEASE_BACKEND=redis.
-	ChannelLeaseRedis *redis.Client
+	ChannelLeaseRedis redis.UniversalClient
 	// WecomRelay is the realtime relay, seen through the two halves the WeCom
 	// adapter needs: publish a reply to the other replicas, and register as
 	// the consumer that delivers the ones they publish. Nil on a deployment
@@ -278,7 +279,7 @@ func buildChannelSupervisor(
 		leases = postgresLeases
 	case "redis":
 		if opts.ChannelLeaseRedis == nil {
-			slog.Error("channel engine: Redis lease backend selected but CHANNEL_WS_LEASE_REDIS_URL/REDIS_URL is missing or invalid; supervisor disabled")
+			slog.Error("channel engine: Redis lease backend selected but REDIS_URL is missing or invalid; supervisor disabled")
 			return nil
 		}
 		namespace := strings.TrimSpace(os.Getenv("CHANNEL_WS_LEASE_NAMESPACE"))
@@ -393,7 +394,7 @@ func seatCapacityExecutor(cloudURL string) seatcapacity.Executor {
 // context, calling Wait on shutdown) use the returned handler;
 // callers that only need the HTTP handler (tests, the simple
 // NewRouter shim) discard the second value.
-func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus, analyticsClient analytics.Client, rdb *redis.Client, opts RouterOptions) (chi.Router, *handler.Handler) {
+func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus, analyticsClient analytics.Client, rdb redis.UniversalClient, opts RouterOptions) (chi.Router, *handler.Handler) {
 	queries := db.New(pool)
 	emailSvc := service.NewEmailService()
 	daemonHub := opts.DaemonHub
@@ -489,6 +490,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		}
 		if notifier, ok := opts.DaemonWakeup.(handler.DaemonPendingWorkNotifier); ok {
 			h.DaemonPendingWork = notifier
+		}
+		if notifier, ok := opts.DaemonWakeup.(handler.RuntimeGoneNotifier); ok {
+			h.DaemonRuntimeGone = notifier
 		}
 	}
 	if rdb != nil {
@@ -1184,6 +1188,25 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		slog.Info("vcs integration disabled (MULTICA_VCS_SECRET_KEY not set)")
 	}
 
+	// Deployment provider credentials use their own key so rotating deployment
+	// access does not require rotating unrelated integration secrets.
+	if deploymentKeyRing, err := secretbox.LoadKeyRing(os.Getenv("MULTICA_DEPLOYMENT_SECRET_KEYRING"), os.Getenv("MULTICA_DEPLOYMENT_SECRET_PRIMARY_KEY")); err == nil {
+		h.DeploymentKeyRing = deploymentKeyRing
+	}
+	if deploymentKey, err := secretbox.LoadKey("MULTICA_DEPLOYMENT_SECRET_KEY"); err == nil {
+		box, err := secretbox.New(deploymentKey)
+		if err != nil {
+			slog.Error("deployment: secretbox.New failed; provider connections disabled", "error", err)
+		} else {
+			h.DeploymentSecretBox = box
+			if h.DeploymentKeyRing == nil {
+				h.DeploymentKeyRing, _ = secretbox.NewKeyRing(1, map[uint8][]byte{1: deploymentKey}, deploymentKey)
+			}
+		}
+	} else if h.DeploymentKeyRing == nil {
+		slog.Info("deployment provider connections disabled (MULTICA_DEPLOYMENT_SECRET_KEY not set)")
+	}
+
 	// Plugin secrets use a dedicated deployment key. Keeping this separate from
 	// VCS and channel secrets gives operators an isolated rotation and blast
 	// radius; without it, saving a `secret` config field fails closed rather
@@ -1408,6 +1431,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// the connection id in the path selects the workspace, provider, and
 	// decryption secret.
 	r.Post("/api/webhooks/vcs/{connectionId}", h.HandleVCSWebhook)
+	// Deployment provider webhooks (e.g. Vercel, Render). Authenticated via
+	// provider-specific HMAC signature schemes before state mutation.
+	r.Post("/api/webhooks/deployments/{workspaceId}/{connectionId}", h.HandleDeploymentWebhook)
+	r.Post("/api/webhooks/deployments/{connectionId}", h.HandleDeploymentWebhook)
 	// Stripe webhook (no Multica auth — Stripe signs the raw body
 	// with a shared secret, the multica-cloud upstream verifies. We
 	// only forward the bytes + the Stripe-Signature header; see
@@ -1590,6 +1617,20 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// The payload is names and transports only; the stored
 					// entries are write-only.
 					r.Get("/mcp-servers", h.ListWorkspaceMcpServers)
+					// Deployment reads are workspace-member scoped; mutation and
+					// provider credential routes are registered in the admin group.
+					r.Get("/deployment-targets", h.ListDeploymentTargets)
+					r.Get("/deployment-targets/{targetId}", h.GetDeploymentTarget)
+					r.Get("/deployment-targets/{targetId}/operations", h.ListDeploymentOperations)
+					r.Get("/deployment-operations/{operationId}", h.GetDeploymentOperation)
+					r.Post("/deployment-operations/{operationId}/cancel", h.CancelDeployment)
+					r.Post("/deployment-targets", h.CreateDeploymentTarget)
+					r.Put("/deployment-targets/{targetId}", h.UpdateDeploymentTarget)
+					r.Patch("/deployment-targets/{targetId}", h.UpdateDeploymentTarget)
+					r.Delete("/deployment-targets/{targetId}", h.DeleteDeploymentTarget)
+					r.Post("/deployment-targets/{targetId}/deploy", h.TriggerDeployment)
+					r.Post("/deployment-targets/{targetId}/promote", h.PromoteDeployment)
+					r.Post("/deployment-targets/{targetId}/rollback", h.RollbackDeployment)
 					// Installed Plugins are member-visible so a member can
 					// see what is mounted in their workspace and which scopes
 					// it holds; install / configure / remove stay admin-only.
@@ -1667,6 +1708,33 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Post("/vcs/connections", h.ConnectVCS)
 					r.Post("/vcs/connections/{connectionId}/rotate-webhook", h.RotateVCSConnectionWebhook)
 					r.Delete("/vcs/connections/{connectionId}", h.DeleteVCSConnection)
+					// Deployment provider connections are admin-only because their
+					// credentials authorize access to external infrastructure.
+					r.Route("/deployment-providers", func(r chi.Router) {
+						r.Route("/connections", func(r chi.Router) {
+							r.Get("/", h.ListDeploymentConnections)
+							r.Post("/", h.CreateDeploymentConnection)
+							r.Route("/{connectionId}", func(r chi.Router) {
+								r.Get("/", h.GetDeploymentConnection)
+								r.Post("/validate", h.ValidateDeploymentConnection)
+								r.Delete("/", h.DeleteDeploymentConnection)
+								r.Get("/projects", h.ListDeploymentProviderTargets)
+								r.Get("/targets", h.ListDeploymentProviderTargets)
+								r.Post("/targets", h.CreateDeploymentProviderTarget)
+							})
+						})
+					})
+					// Keep the shorter connection path used by the deployment client
+					// as a compatibility alias; it has the same admin middleware.
+					r.Get("/deployment-connections", h.ListDeploymentConnections)
+					r.Post("/deployment-connections", h.CreateDeploymentConnection)
+					r.Route("/deployment-connections/{connectionId}", func(r chi.Router) {
+						r.Get("/", h.GetDeploymentConnection)
+						r.Post("/validate", h.ValidateDeploymentConnection)
+						r.Delete("/", h.DeleteDeploymentConnection)
+						r.Get("/targets", h.ListDeploymentProviderTargets)
+						r.Post("/targets", h.CreateDeploymentProviderTarget)
+					})
 				})
 
 				// Lark integration. Every endpoint here only requires
@@ -2089,6 +2157,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.With(handler.RequireHumanActor).Post("/sub-issues", h.CreateCommentSubIssue)
 				r.Put("/", h.UpdateComment)
 				r.Delete("/", h.DeleteComment)
+				// Same handler under a path servers from before #8296 do not
+				// route. Clients that promise "replies are kept" call this one,
+				// so a request that reaches an older server — mid-rollout, after
+				// a rollback, or self-hosted — fails instead of deleting the
+				// replies with the comment.
+				r.Delete("/keep-replies", h.DeleteComment)
 				r.Post("/resolve", h.ResolveComment)
 				r.Delete("/resolve", h.UnresolveComment)
 				r.Post("/reactions", h.AddReaction)

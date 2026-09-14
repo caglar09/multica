@@ -258,7 +258,7 @@ describe("AgentTranscriptDialog", () => {
     expect(screen.getByText("Waiting for events...")).toBeInTheDocument();
     expect(
       screen.queryByText(
-        "Antigravity does not currently provide live execution events. The transcript will be available after the task completes.",
+        "Antigravity does not currently provide live execution events. The transcript will be available after the run completes.",
       ),
     ).not.toBeInTheDocument();
   });

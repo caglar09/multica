@@ -74,8 +74,11 @@ type antigravityStreamUsage struct {
 	OutputTokens    int64 `json:"output_tokens"`
 	ThinkingTokens  int64 `json:"thinking_tokens"`
 	CacheReadTokens int64 `json:"cache_read_tokens"`
+	CacheWriteTokens int64 `json:"cache_write_tokens"`
 	TotalTokens     int64 `json:"total_tokens"`
 }
+
+const antigravityNetworkIssueError = "There was a network issue connecting to the server, please try again."
 
 type antigravityStreamResult struct {
 	ConversationID string                 `json:"conversation_id"`
@@ -90,6 +93,7 @@ func (u antigravityStreamUsage) empty() bool {
 		u.OutputTokens == 0 &&
 		u.ThinkingTokens == 0 &&
 		u.CacheReadTokens == 0 &&
+		u.CacheWriteTokens == 0 &&
 		u.TotalTokens == 0
 }
 
@@ -98,7 +102,17 @@ func (u *antigravityStreamUsage) add(other antigravityStreamUsage) {
 	u.OutputTokens += other.OutputTokens
 	u.ThinkingTokens += other.ThinkingTokens
 	u.CacheReadTokens += other.CacheReadTokens
+	u.CacheWriteTokens += other.CacheWriteTokens
 	u.TotalTokens += other.TotalTokens
+}
+
+func (u antigravityStreamUsage) tokenUsage() TokenUsage {
+	return TokenUsage{
+		InputTokens: nonNegativeTokens(u.InputTokens),
+		OutputTokens: nonNegativeTokens(u.OutputTokens),
+		CacheReadTokens: nonNegativeTokens(u.CacheReadTokens),
+		CacheWriteTokens: nonNegativeTokens(u.CacheWriteTokens),
+	}
 }
 
 func antigravityUsageMap(model string, usage antigravityStreamUsage) map[string]TokenUsage {
@@ -177,13 +191,35 @@ func antigravityToolOutput(step *antigravityStreamStepUpdate) string {
 
 func antigravityResultStatus(status string) string {
 	switch strings.ToUpper(strings.TrimSpace(status)) {
-	case "SUCCESS":
+	case "", "SUCCESS", "COMPLETED":
 		return "completed"
-	case "CANCELED", "INTERRUPTED":
+	case "CANCELLED", "CANCELED":
+		return "cancelled"
+	case "INTERRUPTED", "ABORTED":
 		return "aborted"
+	case "TIMEOUT", "TIMED_OUT":
+		return "timeout"
 	default:
 		return "failed"
 	}
+}
+
+var antigravitySelectedModelRe = regexp.MustCompile(`Propagating selected model override to backend:\s*label="([^"\r\n]+)"`)
+
+func readAntigravitySelectedModel(logPath, streamModel, configuredModel string) string {
+	if model := strings.TrimSpace(streamModel); model != "" {
+		return model
+	}
+	if data, err := os.ReadFile(logPath); err == nil {
+		matches := antigravitySelectedModelRe.FindAllSubmatch(data, -1)
+		if len(matches) > 0 {
+			return strings.TrimSpace(string(matches[len(matches)-1][1]))
+		}
+	}
+	if model := strings.TrimSpace(configuredModel); model != "" {
+		return model
+	}
+	return "unknown"
 }
 
 func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts ExecOptions) (*Session, error) {

@@ -349,6 +349,10 @@ vi.mock("../../issues/surface/issue-surface", () => ({
   IssueSurface: () => <div data-testid="project-issue-surface" />,
 }));
 
+vi.mock("../../deployments/components/project-deployments-section", () => ({
+  ProjectDeploymentsSection: () => <div data-testid="project-deployments-section" />,
+}));
+
 vi.mock("./autonomous-control-center", () => ({
   ProjectBrainSettings: () => (
     <div data-testid="project-brain-settings" />
@@ -632,5 +636,16 @@ describe("ProjectDetail inspector sidebar", () => {
     expect(mocks.toastError).toHaveBeenCalledWith(
       "Project Manager chat is temporarily unavailable",
     );
+  });
+});
+
+describe("ProjectDetail deployment tab", () => {
+  it("stores deployments in the URL", async () => {
+    const user = userEvent.setup();
+    renderProjectDetail();
+
+    await user.click(screen.getByRole("button", { name: "Deployments" }));
+
+    expect(mocks.replace).toHaveBeenCalledWith("/test-workspace/projects/project-1?tab=deployments");
   });
 });

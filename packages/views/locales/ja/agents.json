@@ -231,7 +231,10 @@
     "service_tier_standard_description": "通常速度と標準使用量",
     "service_tier_tooltip": "速度 · {{value}}",
     "service_tier_clear": "ランタイムのデフォルト",
-    "service_tier_clear_title": "速度の上書きをクリアし、ローカルの Codex 設定に任せます"
+    "service_tier_clear_title": "速度の上書きをクリアし、ローカルの Codex 設定に任せます",
+    "model_refresh": "モデルを更新",
+    "model_refreshing": "モデルを更新中...",
+    "model_unavailable_heading": "新しい CLI が必要"
   },
   "model_dropdown": {
     "label": "モデル",
@@ -492,7 +495,30 @@
       "invalid_json": "無効な JSON: {{error}}",
       "save_failed_toast": "MCP config を保存できませんでした",
       "redacted_title": "設定済み — あなたには非表示",
-      "redacted_hint": "この config を読み取れるのは、エージェントのオーナーまたはワークスペースの admin のみです。"
+      "redacted_hint": "この config を読み取れるのは、エージェントのオーナーまたはワークスペースの admin のみです。",
+      "workspace_remove_action": "削除",
+      "rename_server": "MCP Server の名前を変更",
+      "rename_action": "名前を変更",
+      "rename_save": "名前を保存",
+      "rename_cancel": "名前の変更をキャンセル",
+      "edit_config": "設定を編集",
+      "delete_action_short": "削除",
+      "renamed_toast": "MCP Server の名前を変更しました",
+      "rename_failed_toast": "MCP Server の名前を変更できませんでした",
+      "dialog_edit_title_named": "{{name}} の設定を編集",
+      "dialog_replace_title": "{{name}} の設定を置き換え",
+      "dialog_replace_description": "機密情報を保護するため、保存済みの内容は再表示されません。新しい設定をすべて入力してください。既存のエージェントへの割り当ては変わりません。",
+      "dialog_name_hint": "Runtime でこの Server を識別する名前です。英数字、ハイフン、アンダースコアを使用できます。",
+      "dialog_editor_label": "設定方法",
+      "dialog_type_stdio_hint": "ローカルのコマンドラインプロセスを起動",
+      "dialog_type_http_hint": "リモート HTTP サービスに接続",
+      "dialog_args_hint": "この順序で起動コマンドに渡されます。",
+      "dialog_env_hint": "この Server の起動時にのみ設定されます。",
+      "dialog_env_key": "変数名",
+      "dialog_value": "値",
+      "dialog_headers_hint": "各 HTTP リクエストに付与されます。",
+      "dialog_header_key": "ヘッダー名",
+      "dialog_replace_action": "設定を置き換え"
     },
     "composio_mcp": {
       "subtitle": "ツールキットにチェックを入れると、あなた（この agent の作成者）が直接または下位 agent のチェーン経由でこの agent をトリガーしたときに限り、MCP サーバーとしてマウントされます。",
@@ -706,6 +732,7 @@
     "copy_filtered": "フィルター結果をコピー",
     "copied": "コピーしました",
     "waiting_events": "イベントを待機中...",
+    "antigravity_live_unavailable": "Antigravity は現在、リアルタイム実行イベントを提供していません。実行完了後に実行記録を確認できます。",
     "no_data": "記録された実行データがありません。",
     "sort_chronological": "古い順",
     "sort_newest_first": "新しい順",
@@ -774,7 +801,10 @@
     "tool_kind_command": "コマンド",
     "tool_kind_write": "編集",
     "tool_kind_read": "読み取り",
-    "tool_kind_misc": "その他"
+    "tool_kind_misc": "その他",
+    "display_clipped": "...（内容が長いため先頭のみ表示しています）",
+    "output_truncated_note": "出力が長すぎるため、先頭部分のみ保存されています。",
+    "step_duration_unknown": "正確な所要時間は記録されていません。"
   },
   "task_failure": {
     "cancelled_by_system": "システムによってキャンセルされました",
@@ -812,8 +842,10 @@
       "agent_error": "エージェント実行エラー",
       "codex_semantic_inactivity": "Codex に進行がないままタイムアウトしました",
       "manual": "ユーザーがキャンセルしました",
-      "user_cancelled": "ユーザーがキャンセルしました"
-    }
+      "user_cancelled": "ユーザーがキャンセルしました",
+      "environment_prepare_failed": "実行環境を準備できませんでした"
+    },
+    "cancelled_by_actor": "{{name}} がキャンセル"
   },
   "runtime_filter": {
     "all": "すべてのランタイム",

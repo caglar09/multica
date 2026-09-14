@@ -11,6 +11,7 @@ import {
 	LayoutDashboard,
 	Link2,
 	ListTodo,
+	Rocket,
 	MoreHorizontal,
 	PanelRight,
 	Pause,
@@ -90,6 +91,7 @@ import {
 	hasPendingDecisions,
 } from "./cockpit/widgets/decision-gate-widget";
 import { IssueSurface } from "../../issues/surface/issue-surface";
+import { ProjectDeploymentsSection } from "../../deployments/components/project-deployments-section";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -421,13 +423,15 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 	const [progressOpen, setProgressOpen] = useState(true);
 	const [descriptionOpen, setDescriptionOpen] = useState(true);
 	const tabParam = router.searchParams.get("tab");
-	const contentView: "cockpit" | "issues" | "report" | "brain" =
+	const contentView: "cockpit" | "issues" | "report" | "brain" | "deployments" =
 		tabParam === "issues"
 			? "issues"
 			: tabParam === "report"
 				? "report"
-				: tabParam === "brain"
-					? "brain"
+			: tabParam === "brain"
+				? "brain"
+				: tabParam === "deployments"
+					? "deployments"
 				: "cockpit";
 	const hasPendingApproval = hasPendingDecisions(
 		autonomousSnapshot,
@@ -446,7 +450,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 	);
 
 	const handleContentViewChange = useCallback(
-		(view: "cockpit" | "issues" | "report" | "brain") => {
+		(view: "cockpit" | "issues" | "report" | "brain" | "deployments") => {
 			const params = new URLSearchParams(router.searchParams);
 			if (view === "cockpit") {
 				params.delete("tab");
@@ -1350,6 +1354,19 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 								<BarChart3 className="size-3.5" />
 								{t(($) => $.detail.tab_reports)}
 							</Button>
+							<Button
+								type="button"
+								size="sm"
+								variant={contentView === "deployments" ? "secondary" : "ghost"}
+								onClick={() => handleContentViewChange("deployments")}
+								className={cn(
+									"gap-1.5 text-xs font-medium transition-all",
+									contentView === "deployments" && "bg-background shadow-xs font-semibold text-foreground",
+								)}
+							>
+								<Rocket className="size-3.5" />
+								{t(($) => $.deployments.tab_deployments)}
+							</Button>
 							{autonomousSnapshot?.enabled ? (
 								<Button
 									type="button"
@@ -1449,6 +1466,8 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 									projectId={projectId}
 									canControl={isWorkspaceAdmin}
 								/>
+							) : contentView === "deployments" ? (
+								<ProjectDeploymentsSection projectId={projectId} />
 							) : (
 								<ProjectReport projectId={projectId} />
 							)}

@@ -81,3 +81,4 @@ __pycache__/
 
 # Local support bundles
 multica-support-bundle-*.zip
+perf-report/

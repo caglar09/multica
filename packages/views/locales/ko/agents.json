@@ -239,7 +239,10 @@
     "service_tier_standard_description": "기본 속도 및 표준 사용량",
     "service_tier_tooltip": "속도 · {{value}}",
     "service_tier_clear": "런타임 기본값",
-    "service_tier_clear_title": "속도 재정의를 지우고 로컬 Codex 설정에 맡깁니다"
+    "service_tier_clear_title": "속도 재정의를 지우고 로컬 Codex 설정에 맡깁니다",
+    "model_refresh": "모델 새로고침",
+    "model_refreshing": "모델 새로고침 중...",
+    "model_unavailable_heading": "최신 CLI 필요"
   },
   "model_dropdown": {
     "label": "모델",
@@ -500,7 +503,30 @@
       "invalid_json": "잘못된 JSON: {{error}}",
       "save_failed_toast": "MCP config를 저장하지 못했습니다",
       "redacted_title": "설정됨 — 보기에서 숨김",
-      "redacted_hint": "에이전트 소유자 또는 워크스페이스 관리자만 이 config를 읽을 수 있습니다."
+      "redacted_hint": "에이전트 소유자 또는 워크스페이스 관리자만 이 config를 읽을 수 있습니다.",
+      "workspace_remove_action": "제거",
+      "rename_server": "MCP Server 이름 변경",
+      "rename_action": "이름 변경",
+      "rename_save": "이름 저장",
+      "rename_cancel": "이름 변경 취소",
+      "edit_config": "설정 편집",
+      "delete_action_short": "삭제",
+      "renamed_toast": "MCP Server 이름을 변경했습니다",
+      "rename_failed_toast": "MCP Server 이름을 변경하지 못했습니다",
+      "dialog_edit_title_named": "{{name}} 설정 편집",
+      "dialog_replace_title": "{{name}} 설정 교체",
+      "dialog_replace_description": "민감한 정보를 보호하기 위해 저장된 내용은 다시 표시되지 않습니다. 새 설정을 모두 입력하세요. 기존 에이전트 할당은 그대로 유지됩니다.",
+      "dialog_name_hint": "Runtime에서 이 Server를 식별하는 이름입니다. 문자, 숫자, 하이픈, 밑줄을 사용할 수 있습니다.",
+      "dialog_editor_label": "설정 방식",
+      "dialog_type_stdio_hint": "로컬 명령줄 프로세스 실행",
+      "dialog_type_http_hint": "원격 HTTP 서비스에 연결",
+      "dialog_args_hint": "이 순서대로 실행 명령에 전달됩니다.",
+      "dialog_env_hint": "이 Server가 시작될 때만 주입됩니다.",
+      "dialog_env_key": "변수 이름",
+      "dialog_value": "값",
+      "dialog_headers_hint": "각 HTTP 요청과 함께 전송됩니다.",
+      "dialog_header_key": "헤더 이름",
+      "dialog_replace_action": "설정 교체"
     },
     "composio_mcp": {
       "subtitle": "툴킷을 선택하면, 본인(이 에이전트의 생성자)이 직접 또는 하위 에이전트 체인을 통해 이 에이전트를 트리거할 때만 MCP 서버로 마운트됩니다.",
@@ -714,6 +740,7 @@
     "copy_filtered": "필터 결과 복사",
     "copied": "복사했습니다",
     "waiting_events": "이벤트를 기다리는 중...",
+    "antigravity_live_unavailable": "Antigravity는 현재 실시간 실행 이벤트를 제공하지 않습니다. 실행이 완료되면 실행 기록을 확인할 수 있습니다.",
     "no_data": "기록된 실행 데이터가 없습니다.",
     "sort_chronological": "오래된 순",
     "sort_newest_first": "최신 순",
@@ -782,7 +809,10 @@
     "tool_kind_command": "명령",
     "tool_kind_write": "편집",
     "tool_kind_read": "읽기",
-    "tool_kind_misc": "기타"
+    "tool_kind_misc": "기타",
+    "display_clipped": "...(내용이 길어 앞부분만 표시합니다)",
+    "output_truncated_note": "출력이 너무 길어 앞부분만 저장되어 있습니다.",
+    "step_duration_unknown": "정확한 소요 시간을 확인할 수 없습니다."
   },
   "task_failure": {
     "cancelled_by_system": "시스템에서 취소함",
@@ -820,8 +850,10 @@
       "agent_error": "에이전트 실행 오류",
       "codex_semantic_inactivity": "Codex 의미 진행 없음 시간 초과",
       "manual": "사용자가 취소함",
-      "user_cancelled": "사용자가 취소함"
-    }
+      "user_cancelled": "사용자가 취소함",
+      "environment_prepare_failed": "실행 환경을 준비하지 못함"
+    },
+    "cancelled_by_actor": "{{name}}이(가) 취소함"
   },
   "last_active": {
     "today": "오늘",

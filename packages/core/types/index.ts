@@ -67,6 +67,7 @@ export type {
   RuntimeModel,
   RuntimeModelServiceTier,
   RuntimeModelThinking,
+  RuntimeUnavailableModel,
   RuntimeModelThinkingLevel,
   RuntimeModelListRequest,
   RuntimeModelListStatus,
@@ -383,3 +384,20 @@ export type {
   DiagnosticLogsResponse,
   DiagnosticLogQuery,
 } from "./diagnostics";
+export type {
+  DeploymentProvider,
+  DeploymentEnvironment,
+  DeploymentOperationStatus,
+  CapabilitySet,
+  DeploymentProviderConnection,
+  VercelTargetConfig,
+  DeploymentTarget,
+  DeploymentOperation,
+  DiscoveredVercelProject,
+  DeploymentRecipe,
+  CreateDeploymentTargetInput,
+  TriggerDeploymentInput,
+  PromoteDeploymentInput,
+  RollbackDeploymentInput,
+} from "./deployment";
+export { DEFAULT_VERCEL_CAPABILITIES } from "./deployment";

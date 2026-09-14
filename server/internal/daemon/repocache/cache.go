@@ -736,6 +736,9 @@ type WorktreeParams struct {
 	// listed as a writable root — on Linux (multica-ai/multica#2925) and on the
 	// Windows native sandbox (multica-ai/multica#6449).
 	IsolatedGitMetadata bool
+	// Fresh is accepted from checkout clients. Existing checkout handling keeps
+	// its historical reset behavior until the safer keep-or-refresh flow lands.
+	Fresh bool
 }
 
 // WorktreeResult describes a successfully created worktree.
