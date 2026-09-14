@@ -652,15 +652,16 @@ type DeploymentOperation struct {
 }
 
 type DeploymentProviderConnection struct {
-	ID          pgtype.UUID        `json:"id"`
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Provider    string             `json:"provider"`
-	Name        string             `json:"name"`
-	SecretRef   pgtype.Text        `json:"secret_ref"`
-	Config      []byte             `json:"config"`
-	Enabled     bool               `json:"enabled"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+	ID               pgtype.UUID        `json:"id"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	Provider         string             `json:"provider"`
+	Name             string             `json:"name"`
+	SecretRef        pgtype.Text        `json:"secret_ref"`
+	WebhookSecretRef pgtype.Text        `json:"webhook_secret_ref"`
+	Config           []byte             `json:"config"`
+	Enabled          bool               `json:"enabled"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
 }
 
 type DeploymentTarget struct {

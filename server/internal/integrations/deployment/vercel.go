@@ -13,6 +13,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"time"
 
 	core "github.com/multica-ai/multica/server/internal/deployment"
 )
@@ -20,7 +21,7 @@ import (
 const defaultVercelAPI = "https://api.vercel.com"
 
 var (
-	ErrVercelConfirmationRequired = errors.New("vercel target creation requires confirmation")
+	ErrVercelConfirmationRequired = core.ErrTargetCreationConfirmationRequired
 	ErrVercelProjectName          = errors.New("invalid vercel project name")
 	ErrVercelTargetConfig         = errors.New("invalid vercel target configuration")
 	ErrVercelScope                = errors.New("vercel team scope is not accessible")
@@ -31,8 +32,9 @@ var (
 // VercelProvider implements connection validation, target management, and the
 // Vercel deployment lifecycle.
 type VercelProvider struct {
-	BaseURL    string
-	HTTPClient *http.Client
+	BaseURL        string
+	HTTPClient     *http.Client
+	ObserveRequest func(operation, result string, duration time.Duration)
 }
 
 // VercelClient is kept as the public client name for callers that use the
@@ -61,6 +63,10 @@ func (p *VercelProvider) Capabilities() core.CapabilitySet {
 		Trigger: true, Status: true, Webhook: true, Evidence: true,
 		TargetDiscovery: true, TargetCreate: true,
 	}
+}
+
+func (p *VercelProvider) SetRequestObserver(observer func(operation, result string, duration time.Duration)) {
+	p.ObserveRequest = observer
 }
 
 type vercelCredentials struct {
@@ -145,7 +151,7 @@ func (p *VercelProvider) ValidateConnection(ctx context.Context, creds core.Conn
 	scope := connectionScope(core.ProviderConnection{Config: creds.Config})
 	if scope.TeamID != "" || scope.TeamSlug != "" {
 		var response vercelTeams
-		if err := p.doJSON(ctx, http.MethodGet, "/v2/teams", parsed.Token, "", nil, &response); err != nil {
+		if err := p.doJSON(ctx, "validate_connection", http.MethodGet, "/v2/teams", parsed.Token, "", nil, &response); err != nil {
 			return core.ConnectionInfo{}, err
 		}
 		for _, team := range response.Teams {
@@ -158,7 +164,7 @@ func (p *VercelProvider) ValidateConnection(ctx context.Context, creds core.Conn
 	var response struct {
 		User vercelUser `json:"user"`
 	}
-	if err := p.doJSON(ctx, http.MethodGet, "/v2/user", parsed.Token, "", nil, &response); err != nil {
+	if err := p.doJSON(ctx, "validate_connection", http.MethodGet, "/v2/user", parsed.Token, "", nil, &response); err != nil {
 		return core.ConnectionInfo{}, err
 	}
 	if response.User.ID == "" {
@@ -174,7 +180,7 @@ func (p *VercelProvider) validateScopedConnection(ctx context.Context, conn core
 		return info, scope, err
 	}
 	var response vercelTeams
-	if err := p.doJSON(ctx, http.MethodGet, "/v2/teams", creds.Token, "", nil, &response); err != nil {
+	if err := p.doJSON(ctx, "validate_connection", http.MethodGet, "/v2/teams", creds.Token, "", nil, &response); err != nil {
 		return core.ConnectionInfo{}, scope, err
 	}
 	for _, team := range response.Teams {
@@ -234,7 +240,7 @@ func (p *VercelProvider) ListTargets(ctx context.Context, conn core.ProviderConn
 			query += fmt.Sprintf("until=%d", cursor)
 		}
 		var page vercelProjectPage
-		if err := p.doJSON(ctx, http.MethodGet, "/v9/projects", parsed.Token, query, nil, &page); err != nil {
+		if err := p.doJSON(ctx, "list_targets", http.MethodGet, "/v9/projects", parsed.Token, query, nil, &page); err != nil {
 			return nil, err
 		}
 		for _, project := range page.Projects {
@@ -264,7 +270,7 @@ func (p *VercelProvider) GetTarget(ctx context.Context, conn core.ProviderConnec
 	if scope.TeamID != "" {
 		query = "teamId=" + url.QueryEscape(scope.TeamID)
 	}
-	if err := p.doJSON(ctx, http.MethodGet, "/v9/projects/"+url.PathEscape(externalID), parsed.Token, query, nil, &project); err != nil {
+	if err := p.doJSON(ctx, "get_target", http.MethodGet, "/v9/projects/"+url.PathEscape(externalID), parsed.Token, query, nil, &project); err != nil {
 		return core.RemoteTarget{}, err
 	}
 	return projectTarget(project, scope.TeamID), nil
@@ -372,17 +378,40 @@ func (p *VercelProvider) CreateTarget(ctx context.Context, conn core.ProviderCon
 		body["buildCommand"] = config.BuildCommand
 	}
 	if repository := strings.TrimSuffix(strings.TrimSpace(req.Repository), ".git"); repository != "" {
-		body["gitRepository"] = map[string]string{"type": repositoryType(repository), "repo": normalizeRepository(repository)}
+		gitRepository := map[string]string{"type": repositoryType(repository), "repo": normalizeRepository(repository)}
+		if branch := strings.TrimSpace(req.Branch); branch != "" {
+			body["gitBranch"] = branch
+		}
+		body["gitRepository"] = gitRepository
 	}
 	query := ""
 	if scope.TeamID != "" {
 		query = "teamId=" + url.QueryEscape(scope.TeamID)
 	}
 	var project vercelProject
-	if err := p.doJSON(ctx, http.MethodPost, "/v10/projects", parsed.Token, query, body, &project); err != nil {
+	if err := p.doJSON(ctx, "create_target", http.MethodPost, "/v10/projects", parsed.Token, query, body, &project); err != nil {
 		return core.RemoteTarget{}, err
 	}
 	return projectTarget(project, scope.TeamID), nil
+}
+
+func (p *VercelProvider) DeleteTarget(ctx context.Context, conn core.ProviderConnection, creds core.ConnectionCredentials, externalID string) error {
+	parsed, err := parseVercelCredentials(creds)
+	if err != nil {
+		return err
+	}
+	_, scope, err := p.validateScopedConnection(ctx, conn, parsed)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(externalID) == "" {
+		return errors.New("vercel project id is required")
+	}
+	query := ""
+	if scope.TeamID != "" {
+		query = "teamId=" + url.QueryEscape(scope.TeamID)
+	}
+	return p.doJSON(ctx, "delete_target", http.MethodDelete, "/v9/projects/"+url.PathEscape(externalID), parsed.Token, query, nil, nil)
 }
 
 func repositoryType(repository string) string {
@@ -554,7 +583,7 @@ func (p *VercelProvider) TriggerDeployment(ctx context.Context, req core.Deploym
 		query += "&teamId=" + url.QueryEscape(teamID)
 	}
 	var deployment vercelDeployment
-	if err := p.doJSON(ctx, http.MethodPost, "/v13/deployments", parsed.Token, query, body, &deployment); err != nil {
+	if err := p.doJSON(ctx, "trigger", http.MethodPost, "/v13/deployments", parsed.Token, query, body, &deployment); err != nil {
 		return core.RemoteOperation{}, err
 	}
 	return vercelDeploymentOperation(deployment, "")
@@ -575,7 +604,7 @@ func (p *VercelProvider) GetOperation(ctx context.Context, req core.OperationLoo
 		query = "teamId=" + url.QueryEscape(teamID)
 	}
 	var deployment vercelDeployment
-	if err := p.doJSON(ctx, http.MethodGet, "/v13/deployments/"+url.PathEscape(deploymentID), parsed.Token, query, nil, &deployment); err != nil {
+	if err := p.doJSON(ctx, "get_operation", http.MethodGet, "/v13/deployments/"+url.PathEscape(deploymentID), parsed.Token, query, nil, &deployment); err != nil {
 		return core.RemoteOperation{}, err
 	}
 	return vercelDeploymentOperation(deployment, deploymentID)
@@ -705,9 +734,22 @@ func (p *VercelProvider) ParseWebhook(ctx context.Context, req core.WebhookReque
 	}, nil
 }
 
-func (p *VercelProvider) doJSON(ctx context.Context, method, endpoint, token, query string, body any, out any) error {
+func (p *VercelProvider) doJSON(ctx context.Context, operation, method, endpoint, token, query string, body any, out any) (err error) {
+	started := time.Now()
+	result := "success"
+	defer func() {
+		if err != nil {
+			if strings.Contains(err.Error(), "status 429") {
+				result = "rate_limited"
+			} else {
+				result = "error"
+			}
+		}
+		if p.ObserveRequest != nil {
+			p.ObserveRequest(operation, result, time.Since(started))
+		}
+	}()
 	encoded := []byte(nil)
-	var err error
 	if body != nil {
 		encoded, err = json.Marshal(body)
 		if err != nil {
@@ -733,7 +775,7 @@ func (p *VercelProvider) doJSON(ctx context.Context, method, endpoint, token, qu
 	}
 	response, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("vercel request failed: %w", err)
+		return &core.RetryableProviderError{Err: fmt.Errorf("vercel request failed: %w", err)}
 	}
 	defer response.Body.Close()
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
@@ -743,10 +785,18 @@ func (p *VercelProvider) doJSON(ctx context.Context, method, endpoint, token, qu
 			} `json:"error"`
 		}
 		if err := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&apiErr); err == nil && apiErr.Error.Message != "" {
-			return fmt.Errorf("vercel request returned status %d: %s", response.StatusCode, core.RedactEvidenceText(apiErr.Error.Message))
+			err := fmt.Errorf("vercel request returned status %d: %s", response.StatusCode, core.RedactEvidenceText(apiErr.Error.Message))
+			if response.StatusCode == http.StatusRequestTimeout || response.StatusCode == http.StatusTooEarly || response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= http.StatusInternalServerError {
+				return &core.RetryableProviderError{Err: err}
+			}
+			return &core.FinalProviderError{Err: err}
 		}
 		io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
-		return fmt.Errorf("vercel request returned status %d", response.StatusCode)
+		err = fmt.Errorf("vercel request returned status %d", response.StatusCode)
+		if response.StatusCode == http.StatusRequestTimeout || response.StatusCode == http.StatusTooEarly || response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= http.StatusInternalServerError {
+			return &core.RetryableProviderError{Err: err}
+		}
+		return &core.FinalProviderError{Err: err}
 	}
 	if out == nil {
 		return nil

@@ -46,6 +46,8 @@ export interface DeploymentProviderConnection {
   provider: DeploymentProvider | string;
   name: string;
   enabled: boolean;
+  has_credentials?: boolean;
+  webhook_url?: string;
   capabilities?: CapabilitySet;
   created_at: string;
   updated_at: string;
@@ -58,9 +60,19 @@ export interface DeploymentProviderConnection {
   };
 }
 
+export interface CreateDeploymentConnectionInput {
+  provider: "vercel";
+  name: string;
+  token: string;
+  webhook_secret: string;
+  config?: Pick<VercelTargetConfig, "team_id" | "team_slug">;
+}
+
 export interface VercelTargetConfig {
   project_id?: string;
   project_name?: string;
+  repository?: string;
+  default_branch?: string;
   framework?: string;
   root_directory?: string;
   build_command?: string;
@@ -69,6 +81,8 @@ export interface VercelTargetConfig {
   dev_command?: string;
   team_id?: string;
   team_slug?: string;
+  /** Names only; secret values are never part of repository analysis. */
+  environment_variable_names?: string[];
   environment_variables?: Record<string, string>;
 }
 
@@ -146,6 +160,9 @@ export interface CreateDeploymentTargetInput {
   name: string;
   environment: DeploymentEnvironment;
   external_id?: string | null;
+  /** Selects the generic provider target-create endpoint instead of local attach. */
+  create_new?: boolean;
+  confirmed?: boolean;
   config: VercelTargetConfig;
 }
 

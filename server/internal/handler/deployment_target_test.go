@@ -1,0 +1,201 @@
+package handler
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/google/uuid"
+	deployment "github.com/multica-ai/multica/server/internal/deployment"
+	providers "github.com/multica-ai/multica/server/internal/integrations/deployment"
+	"github.com/multica-ai/multica/server/internal/util/secretbox"
+)
+
+type failingTargetRepository struct {
+	*deployment.MemoryRepository
+	err error
+}
+
+func (r *failingTargetRepository) CreateTarget(context.Context, deployment.CreateTargetInput) (deployment.Target, error) {
+	return deployment.Target{}, r.err
+}
+
+func newTargetFlowFixture(t *testing.T) (*Handler, *deployment.MemoryRepository, *providers.FakeProvider, *mockDeploymentDB, uuid.UUID, deployment.ProviderConnection) {
+	t.Helper()
+	h, repo, fake, mockDB := setupDeploymentTestHandler()
+	key := bytes.Repeat([]byte("k"), secretbox.KeySize)
+	keyRing, err := secretbox.NewKeyRing(1, map[uint8][]byte{1: key}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.DeploymentKeyRing = keyRing
+	sealed, err := keyRing.Seal([]byte("provider-token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secretRef := base64.StdEncoding.EncodeToString(sealed)
+	workspaceID := uuid.New()
+	connection, err := repo.CreateProviderConnection(context.Background(), deployment.CreateProviderConnectionInput{
+		ID: uuid.New(), WorkspaceID: workspaceID, Provider: "fake", Name: "fake", SecretRef: &secretRef, Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h, repo, fake, mockDB, workspaceID, connection
+}
+
+func targetRequest(t *testing.T, method, path string, body any, workspaceID uuid.UUID, role string, mockDB *mockDeploymentDB) *http.Request {
+	t.Helper()
+	payload, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(method, path, bytes.NewReader(payload))
+	req = withMemberAuth(req, workspaceID.String(), role, mockDB)
+	return withChiURLParams(req, map[string]string{"id": workspaceID.String()})
+}
+
+func TestDeploymentTargetAttachVerifiesExternalTargetAndPersistsPolicy(t *testing.T) {
+	h, repo, fake, mockDB, workspaceID, connection := newTargetFlowFixture(t)
+	remote, err := fake.CreateTarget(context.Background(), deployment.ProviderConnection{}, deployment.ConnectionCredentials{}, deployment.CreateTargetRequest{
+		Name: "existing", Environment: "production", Repository: "owner/repo", Branch: "main", Confirmed: true,
+		Config: json.RawMessage(`{"repository":"owner/repo","default_branch":"main"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := targetRequest(t, http.MethodPost, "/api/workspaces/"+workspaceID.String()+"/deployment-targets", map[string]any{
+		"connection_id": connection.ID.String(), "name": "Production", "environment": "production",
+		"external_id": remote.ExternalID, "config": map[string]any{"default_branch": "release"},
+	}, workspaceID, "member", mockDB)
+	rec := httptest.NewRecorder()
+	h.CreateDeploymentTarget(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("attach status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var response deploymentTargetResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	target, err := repo.GetTarget(context.Background(), workspaceID.String(), response.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target.ExternalID == nil || *target.ExternalID != remote.ExternalID || string(target.Config) == "" {
+		t.Fatalf("target=%+v", target)
+	}
+	if !bytes.Contains(target.Config, []byte(`"repository":"owner/repo"`)) || !bytes.Contains(target.Config, []byte(`"default_branch":"release"`)) {
+		t.Fatalf("source policy was not persisted: %s", target.Config)
+	}
+}
+
+func TestDeploymentProviderTargetCreateRequiresConfirmationAndBindsExternalID(t *testing.T) {
+	h, repo, fake, mockDB, workspaceID, connection := newTargetFlowFixture(t)
+	base := map[string]any{
+		"connection_id": connection.ID.String(), "name": "New project", "environment": "preview",
+		"repository": "owner/repo", "branch": "develop", "config": map[string]any{"framework": "nextjs"},
+	}
+	req := targetRequest(t, http.MethodPost, "/api/workspaces/"+workspaceID.String()+"/deployment-providers/connections/"+connection.ID.String()+"/targets", base, workspaceID, "admin", mockDB)
+	rec := httptest.NewRecorder()
+	h.CreateDeploymentProviderTarget(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("unconfirmed create status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if targets, _ := fake.ListTargets(context.Background(), connection, deployment.ConnectionCredentials{}); len(targets) != 0 {
+		t.Fatalf("unconfirmed create made remote target: %+v", targets)
+	}
+
+	base["confirmed"] = true
+	req = targetRequest(t, http.MethodPost, "/api/workspaces/"+workspaceID.String()+"/deployment-providers/connections/"+connection.ID.String()+"/targets", base, workspaceID, "admin", mockDB)
+	rec = httptest.NewRecorder()
+	h.CreateDeploymentProviderTarget(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("confirmed create status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var response deploymentTargetResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.ExternalID == nil || *response.ExternalID == "" {
+		t.Fatalf("created target is not bound to external id: %+v", response)
+	}
+	if len(repoTargets(t, repo, workspaceID)) != 1 {
+		t.Fatal("confirmed create did not persist local target")
+	}
+}
+
+func TestDeploymentTargetCreateRejectsMissingExternalIDAndCrossWorkspaceConnection(t *testing.T) {
+	h, _, _, mockDB, workspaceID, connection := newTargetFlowFixture(t)
+	req := targetRequest(t, http.MethodPost, "/api/workspaces/"+workspaceID.String()+"/deployment-targets", map[string]any{
+		"connection_id": connection.ID.String(), "name": "Missing ID", "environment": "preview",
+		"config": map[string]any{"repository": "owner/repo", "default_branch": "main"},
+	}, workspaceID, "member", mockDB)
+	rec := httptest.NewRecorder()
+	h.CreateDeploymentTarget(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("missing external id status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	otherWorkspace := uuid.New()
+	path := "/api/workspaces/" + otherWorkspace.String() + "/deployment-targets"
+	req = targetRequest(t, http.MethodPost, path, map[string]any{
+		"connection_id": connection.ID.String(), "name": "Cross workspace", "environment": "preview",
+		"external_id": "remote-1", "config": map[string]any{"repository": "owner/repo", "default_branch": "main"},
+	}, otherWorkspace, "member", mockDB)
+	rec = httptest.NewRecorder()
+	h.CreateDeploymentTarget(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("cross-workspace status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestDeploymentRejectsTargetWithoutRepositoryOrRefPolicy(t *testing.T) {
+	h, repo, _, mockDB, workspaceID, connection := newTargetFlowFixture(t)
+	target, err := repo.CreateTarget(context.Background(), deployment.CreateTargetInput{
+		ID: uuid.New(), WorkspaceID: workspaceID, ConnectionID: connection.ID, Name: "Invalid", Environment: "preview",
+		ExternalID: stringPtr("remote-1"), Config: json.RawMessage(`{}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := targetRequest(t, http.MethodPost, "/api/workspaces/"+workspaceID.String()+"/deployment-targets/"+target.ID.String()+"/deploy", map[string]any{
+		"commit_sha": "sha-1", "git_ref": "main",
+	}, workspaceID, "member", mockDB)
+	req = withChiURLParams(req, map[string]string{"id": workspaceID.String(), "targetId": target.ID.String()})
+	rec := httptest.NewRecorder()
+	h.TriggerDeployment(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid target deploy status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestDeploymentProviderTargetCreateCompensatesRemoteOnLocalFailure(t *testing.T) {
+	h, repo, fake, mockDB, workspaceID, connection := newTargetFlowFixture(t)
+	h.DeploymentRepository = &failingTargetRepository{MemoryRepository: repo, err: context.DeadlineExceeded}
+	req := targetRequest(t, http.MethodPost, "/api/workspaces/"+workspaceID.String()+"/deployment-providers/connections/"+connection.ID.String()+"/targets", map[string]any{
+		"connection_id": connection.ID.String(), "name": "Orphan safe", "environment": "preview",
+		"repository": "owner/repo", "branch": "main", "confirmed": true,
+	}, workspaceID, "admin", mockDB)
+	rec := httptest.NewRecorder()
+	h.CreateDeploymentProviderTarget(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("persistence failure status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if targets, _ := fake.ListTargets(context.Background(), connection, deployment.ConnectionCredentials{}); len(targets) != 0 {
+		t.Fatalf("remote target was not compensated: %+v", targets)
+	}
+}
+
+func repoTargets(t *testing.T, repo *deployment.MemoryRepository, workspaceID uuid.UUID) []deployment.Target {
+	t.Helper()
+	targets, err := repo.ListTargets(context.Background(), workspaceID.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return targets
+}

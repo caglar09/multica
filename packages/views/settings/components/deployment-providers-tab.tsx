@@ -16,6 +16,7 @@ import {
 import { useDisconnectDeploymentConnection } from "@multica/core/deployments/mutations";
 import type { DeploymentProviderConnection } from "@multica/core/types";
 import { DisconnectProviderConfirmDialog } from "../../deployments";
+import { ConnectVercelDialog } from "./connect-vercel-dialog";
 import { useT } from "../../i18n";
 import { SettingsCard, SettingsSection, SettingsTab } from "./settings-layout";
 
@@ -37,13 +38,13 @@ const AVAILABLE_PROVIDERS: AvailableProvider[] = [
     id: "render",
     name: "Render",
     docsUrl: "https://render.com/docs",
-    available: true,
+    available: false,
   },
   {
     id: "railway",
     name: "Railway",
     docsUrl: "https://docs.railway.app",
-    available: true,
+    available: false,
   },
   {
     id: "heroku",
@@ -69,6 +70,7 @@ export function DeploymentProvidersTab() {
   const disconnectMutation = useDisconnectDeploymentConnection();
   const [disconnectTarget, setDisconnectTarget] =
     useState<DeploymentProviderConnection | null>(null);
+  const [connectVercelOpen, setConnectVercelOpen] = useState(false);
 
   const handleConfirmDisconnect = async () => {
     if (!disconnectTarget) return;
@@ -196,6 +198,16 @@ export function DeploymentProvidersTab() {
                             })}
                           </span>
                         </div>
+                        {conn.provider.toLowerCase() === "vercel" && conn.webhook_url ? (
+                          <div className="mt-1 flex flex-col gap-0.5 text-xs">
+                            <span className="text-muted-foreground">
+                              {t(($) => $.deployment_providers.webhook_url_label)}
+                            </span>
+                            <code className="break-all text-muted-foreground" data-testid={`connection-webhook-url-${conn.id}`}>
+                              {conn.webhook_url}
+                            </code>
+                          </div>
+                        ) : null}
                       </div>
                     </div>
 
@@ -288,11 +300,15 @@ export function DeploymentProvidersTab() {
                       size="sm"
                       className="h-7 text-xs gap-1"
                       onClick={() => {
-                        toast.info(
-                          t(($) => $.deployment_providers.toast_connecting, {
-                            provider: provider.name,
-                          }),
-                        );
+                        if (provider.id === "vercel") {
+                          setConnectVercelOpen(true);
+                        } else {
+                          toast.info(
+                            t(($) => $.deployment_providers.toast_connecting, {
+                              provider: provider.name,
+                            }),
+                          );
+                        }
                       }}
                       data-testid={`connect-provider-${provider.id}`}
                     >
@@ -321,6 +337,11 @@ export function DeploymentProvidersTab() {
           onConfirm={handleConfirmDisconnect}
         />
       ) : null}
+
+      <ConnectVercelDialog
+        open={connectVercelOpen}
+        onOpenChange={setConnectVercelOpen}
+      />
     </SettingsTab>
   );
 }

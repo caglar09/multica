@@ -336,6 +336,7 @@ export type {
   DeploymentEnvironment,
   DeploymentOperationStatus,
   DeploymentProviderConnection,
+  CreateDeploymentConnectionInput,
   VercelTargetConfig,
   DeploymentTarget,
   DeploymentOperation,

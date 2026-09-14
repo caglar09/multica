@@ -52,15 +52,16 @@ func (m *MemoryRepository) CreateProviderConnection(ctx context.Context, in Crea
 	}
 	now := time.Now().UTC()
 	conn := ProviderConnection{
-		ID:          in.ID,
-		WorkspaceID: in.WorkspaceID,
-		Provider:    in.Provider,
-		Name:        in.Name,
-		SecretRef:   in.SecretRef,
-		Config:      cloneJSON(in.Config),
-		Enabled:     in.Enabled,
-		CreatedAt:   now,
-		UpdatedAt:   now,
+		ID:               in.ID,
+		WorkspaceID:      in.WorkspaceID,
+		Provider:         in.Provider,
+		Name:             in.Name,
+		SecretRef:        in.SecretRef,
+		WebhookSecretRef: in.WebhookSecretRef,
+		Config:           cloneJSON(in.Config),
+		Enabled:          in.Enabled,
+		CreatedAt:        now,
+		UpdatedAt:        now,
 	}
 	m.connections[connKey(in.WorkspaceID.String(), in.ID.String())] = conn
 	return conn, nil
@@ -107,6 +108,7 @@ func (m *MemoryRepository) UpdateProviderConnection(ctx context.Context, in Upda
 	}
 	c.Name = in.Name
 	c.SecretRef = in.SecretRef
+	c.WebhookSecretRef = in.WebhookSecretRef
 	c.Config = cloneJSON(in.Config)
 	c.Enabled = in.Enabled
 	c.UpdatedAt = time.Now().UTC()
@@ -326,7 +328,7 @@ func (m *MemoryRepository) ListNonTerminalOperations(ctx context.Context, worksp
 	defer m.mu.RUnlock()
 	var out []Operation
 	for _, op := range m.operations {
-		if op.WorkspaceID.String() == workspaceID && !op.Status.IsTerminal() {
+		if (workspaceID == "" || op.WorkspaceID.String() == workspaceID) && !op.Status.IsTerminal() {
 			out = append(out, op)
 		}
 	}

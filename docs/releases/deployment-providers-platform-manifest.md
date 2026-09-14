@@ -156,7 +156,7 @@ The deployment schema migrations are partitioned into single-statement, rollback
 - `POST /api/workspaces/{workspace_id}/deployments/{operation_id}/promote` — Promote preview build to production.
 - `GET /api/workspaces/{workspace_id}/deployments/{operation_id}` — Read live status, URLs, and evidence.
 - `GET /api/workspaces/{workspace_id}/projects/{project_id}/deployments` — History list with pagination.
-- `POST /api/integrations/deployment/{provider}/webhook` — Public unauthenticated webhook ingestion endpoint.
+- `POST /api/webhooks/deployments/{workspaceId}/{connectionId}` — Public unauthenticated, per-connection webhook ingestion endpoint.
 
 ### 5.2 UI Components & Views (`packages/views/deployments`)
 

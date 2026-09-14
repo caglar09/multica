@@ -67,7 +67,7 @@ func TestVercelProviderCreateRequiresConfirmationAndValidConfig(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Fatal(err)
 			}
-			if body["name"] != "my-app" || body["framework"] != "nextjs" || body["rootDirectory"] != "apps/web" || body["buildCommand"] != "pnpm build" {
+			if body["name"] != "my-app" || body["framework"] != "nextjs" || body["rootDirectory"] != "apps/web" || body["buildCommand"] != "pnpm build" || body["gitBranch"] != "release" {
 				t.Fatalf("create body = %#v", body)
 			}
 			json.NewEncoder(w).Encode(map[string]any{"id": "prj_new", "name": "my-app", "framework": "nextjs"})
@@ -94,6 +94,7 @@ func TestVercelProviderCreateRequiresConfirmationAndValidConfig(t *testing.T) {
 	}
 	target, err := provider.CreateTarget(context.Background(), conn, creds, core.CreateTargetRequest{
 		Name: "my-app", Confirmed: true, Framework: "nextjs", RootDirectory: "apps/web", BuildCommand: "pnpm build",
+		Repository: "owner/repo", Branch: "release",
 	})
 	if err != nil || target.ExternalID != "prj_new" || !createCalled {
 		t.Fatalf("created target=%+v err=%v called=%v", target, err, createCalled)

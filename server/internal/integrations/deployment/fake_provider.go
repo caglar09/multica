@@ -119,13 +119,16 @@ func (p *FakeProvider) CreateTarget(ctx context.Context, _ core.ProviderConnecti
 	if err := ctx.Err(); err != nil {
 		return core.RemoteTarget{}, err
 	}
+	if !req.Confirmed && !req.Confirm {
+		return core.RemoteTarget{}, core.ErrTargetCreationConfirmationRequired
+	}
 
 	id := fmt.Sprintf("fake-target-%d", p.sequence.Add(1))
 	target := core.RemoteTarget{
 		ExternalID:    id,
 		Name:          req.Name,
 		Environment:   req.Environment,
-		DefaultBranch: "main",
+		DefaultBranch: firstNonEmpty(req.Branch, "main"),
 		WebURL:        "https://fake.example.test/" + id,
 		Metadata:      cloneJSON(req.Config),
 	}
@@ -137,6 +140,19 @@ func (p *FakeProvider) CreateTarget(ctx context.Context, _ core.ProviderConnecti
 	p.mu.Unlock()
 	target.Metadata = cloneJSON(target.Metadata)
 	return target, nil
+}
+
+func (p *FakeProvider) DeleteTarget(ctx context.Context, _ core.ProviderConnection, _ core.ConnectionCredentials, externalID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.targets[externalID]; !ok {
+		return ErrFakeTargetNotFound
+	}
+	delete(p.targets, externalID)
+	return nil
 }
 
 func (p *FakeProvider) TriggerDeployment(ctx context.Context, req core.DeploymentRequest) (core.RemoteOperation, error) {

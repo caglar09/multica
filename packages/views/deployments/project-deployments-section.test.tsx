@@ -11,6 +11,7 @@ import type {
 
 const mockMutateTrigger = vi.hoisted(() => vi.fn());
 const mockMutateCreate = vi.hoisted(() => vi.fn());
+const mockMutateCreateProvider = vi.hoisted(() => vi.fn());
 const mockMutatePromote = vi.hoisted(() => vi.fn());
 const mockMutateRollback = vi.hoisted(() => vi.fn());
 const mockMutateCancel = vi.hoisted(() => vi.fn());
@@ -22,6 +23,9 @@ vi.mock("@multica/core/hooks", () => ({
 vi.mock("@multica/core/deployments/mutations", () => ({
   useCreateDeploymentTarget: () => ({
     mutateAsync: mockMutateCreate,
+  }),
+  useCreateDeploymentProviderTarget: () => ({
+    mutateAsync: mockMutateCreateProvider,
   }),
   useTriggerDeployment: () => ({
     mutate: mockMutateTrigger,

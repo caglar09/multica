@@ -99,6 +99,12 @@ type Config struct {
 	// the server into minting webhook URLs pointing at an attacker-controlled
 	// host.
 	PublicURL string
+	// VercelOAuth* configure the Cloud-only Sign in with Vercel authorization
+	// code flow. An empty configuration keeps OAuth unavailable without
+	// affecting self-host PAT connections.
+	VercelOAuthClientID     string
+	VercelOAuthClientSecret string
+	VercelOAuthRedirectURL  string
 	// AppURL is the browser application's canonical origin, resolved from
 	// MULTICA_APP_URL (falling back to FRONTEND_ORIGIN). It is kept separate
 	// from PublicURL because split app/API deployments use different origins.
@@ -400,6 +406,9 @@ type Handler struct {
 	DeploymentKeyRing    *secretbox.KeyRing
 	DeploymentRepository deploymentcore.Repository
 	DeploymentProviders  *deploymentproviders.Registry
+	DeploymentDispatcher *deploymentcore.AsyncDispatcher
+	VercelOAuthClient    *deploymentproviders.VercelOAuthClient
+	VercelOAuthStates    VercelOAuthStateStore
 	// PluginSurfaceTokens seal short-lived launch claims. Nil disables surface
 	// launches; wired from a domain-separated MULTICA_PLUGIN_SECRET_KEY at boot.
 	PluginSurfaceTokens *secretbox.Box
@@ -515,7 +524,12 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		LLM:                  llmClient,
 		DeploymentRepository: deploymentRepo,
 		DeploymentProviders:  deploymentRegistry,
+		DeploymentDispatcher: &deploymentcore.AsyncDispatcher{Repository: deploymentRepo, Workers: 4, Timeout: 2 * time.Minute},
 		cfg:                  cfg,
+	}
+	h.VercelOAuthClient = deploymentproviders.NewVercelOAuthClient(cfg.VercelOAuthClientID, cfg.VercelOAuthClientSecret, cfg.VercelOAuthRedirectURL)
+	if executor != nil {
+		h.VercelOAuthStates = &postgresVercelOAuthStateStore{handler: h}
 	}
 	h.WebhookDeliveryWorker = NewWebhookDeliveryWorker(h)
 	// The default passthrough scheduler reports sweeper-race recoveries so the

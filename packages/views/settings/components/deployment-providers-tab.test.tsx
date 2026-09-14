@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithI18n } from "../../test/i18n";
 import { DeploymentProvidersTab } from "./deployment-providers-tab";
@@ -9,6 +9,7 @@ import type {
 } from "@multica/core/types";
 
 const mockDisconnectMutateAsync = vi.fn();
+const mockCreateMutateAsync = vi.fn();
 const mockState = {
   role: "admin",
   connections: [] as DeploymentProviderConnection[],
@@ -50,6 +51,10 @@ vi.mock("@multica/core/deployments/queries", () => ({
 }));
 
 vi.mock("@multica/core/deployments/mutations", () => ({
+  useCreateDeploymentConnection: () => ({
+    mutateAsync: mockCreateMutateAsync,
+    isPending: false,
+  }),
   useDisconnectDeploymentConnection: () => ({
     mutateAsync: mockDisconnectMutateAsync,
     isPending: false,
@@ -67,6 +72,7 @@ describe("DeploymentProvidersTab", () => {
       team_slug: "multica-team",
       account_name: "Multica Platform",
     },
+    webhook_url: "/api/webhooks/deployments/ws_1/conn_vercel_prod",
     created_at: "2026-09-10T00:00:00Z",
     updated_at: "2026-09-10T00:00:00Z",
   };
@@ -89,6 +95,7 @@ describe("DeploymentProvidersTab", () => {
     mockState.connections = [];
     mockState.targets = [];
     mockDisconnectMutateAsync.mockReset().mockResolvedValue({ success: true });
+    mockCreateMutateAsync.mockReset();
   });
 
   it("renders empty state placeholder when no provider is connected", () => {
@@ -123,6 +130,9 @@ describe("DeploymentProvidersTab", () => {
     expect(card).toHaveTextContent("Production Vercel Account");
     expect(card).toHaveTextContent("multica-team");
     expect(card).toHaveTextContent("1 targets attached");
+    expect(screen.getByTestId("connection-webhook-url-conn_vercel_prod")).toHaveTextContent(
+      "/api/webhooks/deployments/ws_1/conn_vercel_prod",
+    );
   });
 
   it("opens disconnect confirmation dialog and invokes mutation on confirmation", async () => {
@@ -174,5 +184,27 @@ describe("DeploymentProvidersTab", () => {
     expect(
       screen.queryByTestId("connect-provider-render"),
     ).not.toBeInTheDocument();
+  });
+
+  it("opens the Vercel PAT form from the provider card", async () => {
+    const user = userEvent.setup();
+    renderWithI18n(<DeploymentProvidersTab />);
+
+    await user.click(screen.getByTestId("connect-provider-vercel"));
+
+    expect(screen.getByTestId("connect-vercel-dialog-content")).toBeInTheDocument();
+    expect(screen.getByTestId("vercel-pat")).toHaveAttribute("type", "password");
+    expect(
+      within(screen.getByTestId("available-provider-card-render")).getByText(
+        "Coming soon",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("available-provider-card-railway")).getByText(
+        "Coming soon",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("connect-provider-render")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("connect-provider-railway")).not.toBeInTheDocument();
   });
 });

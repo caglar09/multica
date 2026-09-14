@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -19,7 +19,8 @@ import type {
   DiscoveredVercelProject,
   VercelTargetConfig,
 } from "@multica/core/types";
-import { FRAMEWORK_RECIPES } from "@multica/core/deployments/recipes";
+import { analyzeRepository } from "@multica/core/deployments/recipes";
+import type { RepositoryMetadata } from "@multica/core/deployments/recipes";
 import { useT } from "../../i18n";
 import { VercelProjectSelect } from "./vercel-project-select";
 import { DeploymentRecipeSuggestions } from "./deployment-recipe-suggestions";
@@ -30,6 +31,8 @@ export interface VercelTargetAttachDialogProps {
   onOpenChange: (open: boolean) => void;
   connectionId: string;
   projectId?: string;
+  repository?: string;
+  repositoryMetadata?: RepositoryMetadata;
   discoveredProjects?: DiscoveredVercelProject[];
   defaultEnvironment?: DeploymentEnvironment;
   defaultBranch?: string;
@@ -41,6 +44,8 @@ export function VercelTargetAttachDialog({
   onOpenChange,
   connectionId,
   projectId,
+  repository,
+  repositoryMetadata,
   discoveredProjects = [],
   defaultEnvironment = "production",
   defaultBranch = "main",
@@ -56,18 +61,25 @@ export function VercelTargetAttachDialog({
   const [isCreatingNew, setIsCreatingNew] = useState(false);
   const [isConfirmedNew, setIsConfirmedNew] = useState(false);
 
-  // Recipe & Build Settings State
-  const initialRecipe = FRAMEWORK_RECIPES[0]!;
+  // Recipe & Build Settings State. Analysis is pure and provider-independent.
+  const repositoryAnalysis = useMemo(
+    () => analyzeRepository(repositoryMetadata),
+    [repositoryMetadata],
+  );
+  const initialRecipe = repositoryAnalysis.recipe;
   const [selectedFramework, setSelectedFramework] = useState<string>(
     initialRecipe.framework,
   );
   const [config, setConfig] = useState<VercelTargetConfig>({
     framework: initialRecipe.framework,
-    root_directory: initialRecipe.defaultRootDir,
+    root_directory: repositoryAnalysis.rootDirectory,
     build_command: initialRecipe.defaultBuildCommand,
     output_directory: initialRecipe.defaultOutputDir,
     install_command: initialRecipe.defaultInstallCommand,
     dev_command: initialRecipe.defaultDevCommand,
+    environment_variable_names: [
+      ...repositoryAnalysis.environmentVariableNames,
+    ],
   });
 
   // Target & Environment State
@@ -77,6 +89,22 @@ export function VercelTargetAttachDialog({
   const [gitBranch, setGitBranch] = useState(defaultBranch);
 
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    setSelectedFramework(repositoryAnalysis.recipe.framework);
+    setConfig((previous) => ({
+      ...previous,
+      framework: repositoryAnalysis.recipe.framework,
+      root_directory: repositoryAnalysis.rootDirectory,
+      build_command: repositoryAnalysis.recipe.defaultBuildCommand,
+      output_directory: repositoryAnalysis.recipe.defaultOutputDir,
+      install_command: repositoryAnalysis.recipe.defaultInstallCommand,
+      dev_command: repositoryAnalysis.recipe.defaultDevCommand,
+      environment_variable_names: [
+        ...repositoryAnalysis.environmentVariableNames,
+      ],
+    }));
+  }, [repositoryAnalysis]);
 
   // Selected project helper
   const selectedProject = discoveredProjects.find(
@@ -88,22 +116,6 @@ export function VercelTargetAttachDialog({
     if (project) {
       if (!targetName) {
         setTargetName(`${project.name} (${environment})`);
-      }
-      if (project.framework) {
-        const matched = FRAMEWORK_RECIPES.find(
-          (r) => r.framework.toLowerCase() === project.framework?.toLowerCase(),
-        );
-        if (matched) {
-          setSelectedFramework(matched.framework);
-          setConfig((prev) => ({
-            ...prev,
-            framework: matched.framework,
-            build_command: matched.defaultBuildCommand,
-            output_directory: matched.defaultOutputDir,
-            install_command: matched.defaultInstallCommand,
-            dev_command: matched.defaultDevCommand,
-          }));
-        }
       }
     }
   };
@@ -136,9 +148,13 @@ export function VercelTargetAttachDialog({
         name: targetName.trim(),
         environment,
         external_id: isCreatingNew ? null : selectedProjectId,
+        create_new: isCreatingNew,
+        confirmed: isCreatingNew && isConfirmedNew,
         config: {
           ...config,
           project_name: projectName,
+          repository: repository || config.repository,
+          default_branch: gitBranch.trim(),
           project_id: isCreatingNew
             ? undefined
             : (selectedProjectId ?? undefined),
@@ -202,6 +218,7 @@ export function VercelTargetAttachDialog({
               onSelectRecipe={handleSelectRecipe}
               config={config}
               onChangeConfig={setConfig}
+              analysis={repositoryAnalysis}
               disabled={submitting}
             />
           </div>

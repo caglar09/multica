@@ -222,6 +222,7 @@ import type {
   CreateCommentSubIssueAgentRequest,
   CreateCommentSubIssueRequest,
   DeploymentProviderConnection,
+  CreateDeploymentConnectionInput,
   DeploymentTarget,
   DeploymentOperation,
   DiscoveredVercelProject,
@@ -428,6 +429,8 @@ import {
   IssueViewSchema,
   IssueViewListSchema,
   IssueViewPreferenceSchema,
+  DeploymentProviderConnectionSchema,
+  EMPTY_DEPLOYMENT_PROVIDER_CONNECTION,
   EMPTY_ISSUE_VIEW_PREFERENCE,
   EMPTY_PLUGIN_INSTALLATION,
   EMPTY_WORKSPACE_MCP_SERVER,
@@ -3655,6 +3658,28 @@ export class ApiClient {
     );
   }
 
+  async createDeploymentConnection(
+    wsId: string,
+    data: CreateDeploymentConnectionInput,
+  ): Promise<DeploymentProviderConnection> {
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${wsId}/deployment-providers/connections`,
+      {
+        method: "POST",
+        body: JSON.stringify(data),
+      },
+    );
+    return parseWithFallback(
+      raw,
+      DeploymentProviderConnectionSchema,
+      EMPTY_DEPLOYMENT_PROVIDER_CONNECTION,
+      {
+        endpoint:
+          "POST /api/workspaces/{workspaceID}/deployment-providers/connections",
+      },
+    );
+  }
+
   async listDiscoveredVercelProjects(
     wsId: string,
     connectionId: string,
@@ -3680,6 +3705,20 @@ export class ApiClient {
       method: "POST",
       body: JSON.stringify(data),
     });
+  }
+
+  async createDeploymentProviderTarget(
+    wsId: string,
+    connectionId: string,
+    data: CreateDeploymentTargetInput,
+  ): Promise<DeploymentTarget> {
+    return this.fetch<DeploymentTarget>(
+      `/api/workspaces/${wsId}/deployment-providers/connections/${connectionId}/targets`,
+      {
+        method: "POST",
+        body: JSON.stringify(data),
+      },
+    );
   }
 
   async updateDeploymentTarget(

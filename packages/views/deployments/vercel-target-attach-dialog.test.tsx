@@ -52,12 +52,59 @@ describe("VercelTargetAttachDialog", () => {
           config: expect.objectContaining({
             project_id: "prj_existing_1",
             project_name: "multica-web",
-            framework: "nextjs",
+            framework: "custom",
           }),
         }),
       );
       expect(handleOpenChange).toHaveBeenCalledWith(false);
     });
+  });
+
+  it("uses repository-derived recipes and keeps recipe selection local", async () => {
+    const user = userEvent.setup();
+    const handleSubmit = vi.fn();
+
+    renderWithI18n(
+      <VercelTargetAttachDialog
+        open={true}
+        onOpenChange={vi.fn()}
+        connectionId="conn_123"
+        projectId="project_abc"
+        discoveredProjects={mockDiscovered}
+        repositoryMetadata={{
+          files: ["apps/web/package.json", "apps/web/vite.config.ts"],
+          dependencies: { vite: "6.0.0" },
+          rootDirectories: ["apps/web"],
+          environmentVariables: ["PUBLIC_API_URL=secret-value"],
+        }}
+        onSubmitTarget={handleSubmit}
+      />,
+    );
+
+    expect(screen.getByTestId("framework-input")).toHaveValue("vite");
+    expect(screen.getByTestId("root-dir-input")).toHaveValue("apps/web");
+    expect(screen.getByTestId("environment-variable-names")).toHaveTextContent(
+      "PUBLIC_API_URL",
+    );
+    expect(screen.getByTestId("environment-variable-names")).not.toHaveTextContent(
+      "secret-value",
+    );
+
+    await user.click(screen.getByTestId("recipe-card-astro"));
+    expect(handleSubmit).not.toHaveBeenCalled();
+
+    await user.type(screen.getByTestId("target-name-input"), "Vite App");
+    await user.click(screen.getByTestId("attach-dialog-submit"));
+    expect(handleSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        config: expect.objectContaining({
+          environment_variable_names: ["PUBLIC_API_URL"],
+        }),
+      }),
+    );
+    expect(JSON.stringify(handleSubmit.mock.calls[0]?.[0])).not.toContain(
+      "secret-value",
+    );
   });
 
   it("requires new project name and confirmation before enabling submit in create-new mode", async () => {

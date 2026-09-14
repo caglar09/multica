@@ -32,6 +32,7 @@ import type {
   WorkspaceSeatPurchasePreview,
   PurchaseWorkspaceSeatsResponse,
   CreateWorkspaceSubscriptionPortalResponse,
+  DeploymentProviderConnection,
   CronPreviewResponse,
   DingTalkInstallation,
   ListDingTalkInstallationsResponse,
@@ -89,6 +90,47 @@ import type {
 } from "../types";
 import type { CloudRuntimeNode } from "../runtimes/cloud-runtime";
 import type { CreateFeedbackResponse } from "../feedback/types";
+
+export const DeploymentProviderConnectionSchema = z.object({
+  id: z.string(),
+  workspace_id: z.string(),
+  provider: z.string(),
+  name: z.string(),
+  enabled: z.boolean(),
+  has_credentials: z.boolean().optional(),
+  webhook_url: z.string().optional(),
+  capabilities: z.object({
+    trigger: z.boolean().optional(),
+    status: z.boolean().optional(),
+    cancel: z.boolean().optional(),
+    webhook: z.boolean().optional(),
+    evidence: z.boolean().optional(),
+    logs: z.boolean().optional(),
+    promote: z.boolean().optional(),
+    rollback: z.boolean().optional(),
+    target_discovery: z.boolean().optional(),
+    target_create: z.boolean().optional(),
+  }).loose().optional(),
+  config: z.object({
+    team_id: z.string().optional(),
+    team_slug: z.string().optional(),
+    account_name: z.string().optional(),
+    user_id: z.string().optional(),
+    scope: z.string().optional(),
+  }).loose().optional(),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+
+export const EMPTY_DEPLOYMENT_PROVIDER_CONNECTION: DeploymentProviderConnection = {
+  id: "",
+  workspace_id: "",
+  provider: "",
+  name: "",
+  enabled: false,
+  created_at: "",
+  updated_at: "",
+};
 
 export const PluginConfigFieldSchema = z.object({
   key: z.string(),
