@@ -737,6 +737,14 @@ func (p *VercelProvider) doJSON(ctx context.Context, method, endpoint, token, qu
 	}
 	defer response.Body.Close()
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		var apiErr struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if err := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&apiErr); err == nil && apiErr.Error.Message != "" {
+			return fmt.Errorf("vercel request returned status %d: %s", response.StatusCode, core.RedactEvidenceText(apiErr.Error.Message))
+		}
 		io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 		return fmt.Errorf("vercel request returned status %d", response.StatusCode)
 	}
