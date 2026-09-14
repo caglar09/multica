@@ -367,4 +367,53 @@ func TestUnauthorizedDeploymentActionRejected(t *testing.T) {
 			t.Fatalf("expected 404 or 401 for unauthenticated request, got %d: %s", w.Code, w.Body.String())
 		}
 	})
+
+	// Sub-test 3: Admin role attempting production deploy WITHOUT confirmation -> 400 Bad Request
+	t.Run("admin_rejected_without_production_confirmation", func(t *testing.T) {
+		body, _ := json.Marshal(map[string]any{
+			"action":     "deploy",
+			"commit_sha": "sha-prod-unconfirmed",
+		})
+		req := httptest.NewRequest(http.MethodPost, "/api/workspaces/"+wsA+"/deployment-targets/"+targetA.ID.String()+"/deploy", bytes.NewReader(body))
+		req = withMemberAuth(req, wsA, "admin", mockDB)
+		req = withChiURLParams(req, map[string]string{"id": wsA, "targetId": targetA.ID.String()})
+		w := httptest.NewRecorder()
+
+		h.TriggerDeployment(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for unconfirmed production deploy, got %d: %s", w.Code, w.Body.String())
+		}
+		var errResp map[string]string
+		_ = json.Unmarshal(w.Body.Bytes(), &errResp)
+		if errResp["error"] != "production deployment requires confirmation" {
+			t.Fatalf("error message = %q, want %q", errResp["error"], "production deployment requires confirmation")
+		}
+	})
+
+	// Sub-test 4: Admin role attempting production deploy WITH confirmation payload -> 202 Accepted
+	t.Run("admin_succeeds_with_production_confirmation", func(t *testing.T) {
+		body, _ := json.Marshal(map[string]any{
+			"action":             "deploy",
+			"commit_sha":         "sha-prod-confirmed",
+			"approval_reference": "APR-12345",
+			"confirmed":          true,
+		})
+		req := httptest.NewRequest(http.MethodPost, "/api/workspaces/"+wsA+"/deployment-targets/"+targetA.ID.String()+"/deploy", bytes.NewReader(body))
+		req.Header.Set("Idempotency-Key", "idemp-prod-conf-1")
+		req = withMemberAuth(req, wsA, "admin", mockDB)
+		req = withChiURLParams(req, map[string]string{"id": wsA, "targetId": targetA.ID.String()})
+		w := httptest.NewRecorder()
+
+		h.TriggerDeployment(w, req)
+		if w.Code != http.StatusAccepted {
+			t.Fatalf("expected 202 for confirmed production deploy, got %d: %s", w.Code, w.Body.String())
+		}
+		var resp deploymentOperationResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode operation response: %v", err)
+		}
+		if resp.Status != deployment.StatusQueued {
+			t.Fatalf("status = %q, want %q", resp.Status, deployment.StatusQueued)
+		}
+	})
 }

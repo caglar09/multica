@@ -83,6 +83,8 @@ type deploymentActionRequest struct {
 	CommitMessage     string `json:"commit_message"`
 	Environment       string `json:"environment"`
 	ApprovalReference string `json:"approval_reference"`
+	Confirmed         bool   `json:"confirmed"`
+	Confirm           bool   `json:"confirm"`
 }
 
 type deploymentPromotionRequest struct {
@@ -797,6 +799,10 @@ func (h *Handler) TriggerDeployment(w http.ResponseWriter, r *http.Request) {
 	}
 	if environment == "production" {
 		if _, ok := h.requireWorkspaceRole(w, r, workspaceID, "workspace not found", "owner", "admin"); !ok {
+			return
+		}
+		if !req.Confirmed && !req.Confirm && strings.TrimSpace(req.ApprovalReference) == "" {
+			writeError(w, http.StatusBadRequest, "production deployment requires confirmation")
 			return
 		}
 	}
