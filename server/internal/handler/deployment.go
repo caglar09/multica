@@ -1,9 +1,11 @@
 package handler
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 
@@ -211,18 +213,38 @@ func (h *Handler) deploymentTargetResponse(t deployment.Target) deploymentTarget
 	return result
 }
 
+func (h *Handler) sealDeploymentSecret(secret []byte) ([]byte, error) {
+	if h.DeploymentKeyRing != nil {
+		return h.DeploymentKeyRing.Seal(secret)
+	}
+	if h.DeploymentSecretBox != nil {
+		return h.DeploymentSecretBox.SealVersioned(1, secret)
+	}
+	return nil, errors.New("deployment credentials are not configured")
+}
+
+func (h *Handler) openDeploymentSecret(b []byte) ([]byte, error) {
+	if h.DeploymentKeyRing != nil {
+		return h.DeploymentKeyRing.Open(b)
+	}
+	if h.DeploymentSecretBox != nil {
+		return h.DeploymentSecretBox.Open(b)
+	}
+	return nil, errors.New("deployment credentials are not configured")
+}
+
 func (h *Handler) deploymentCredentials(c deployment.ProviderConnection) (deployment.ConnectionCredentials, error) {
 	if c.SecretRef == nil || strings.TrimSpace(*c.SecretRef) == "" {
 		return deployment.ConnectionCredentials{}, errors.New("deployment credentials are missing")
 	}
-	if h.DeploymentSecretBox == nil {
+	if h.DeploymentSecretBox == nil && h.DeploymentKeyRing == nil {
 		return deployment.ConnectionCredentials{}, errors.New("deployment credentials are not configured")
 	}
 	b, err := base64.StdEncoding.DecodeString(*c.SecretRef)
 	if err != nil {
 		return deployment.ConnectionCredentials{}, errors.New("stored deployment credentials are invalid")
 	}
-	secret, err := h.DeploymentSecretBox.Open(b)
+	secret, err := h.openDeploymentSecret(b)
 	if err != nil {
 		return deployment.ConnectionCredentials{}, errors.New("stored deployment credentials could not be opened")
 	}
@@ -337,7 +359,7 @@ func (h *Handler) CreateDeploymentConnection(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "credentials are required")
 		return
 	}
-	if h.DeploymentSecretBox == nil {
+	if h.DeploymentSecretBox == nil && h.DeploymentKeyRing == nil {
 		writeError(w, http.StatusServiceUnavailable, "deployment credentials are not configured")
 		return
 	}
@@ -347,7 +369,7 @@ func (h *Handler) CreateDeploymentConnection(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusUnprocessableEntity, "provider credentials could not be validated")
 		return
 	}
-	sealed, err := h.DeploymentSecretBox.Seal(secret)
+	sealed, err := h.sealDeploymentSecret(secret)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to store deployment credentials")
 		return
@@ -964,3 +986,112 @@ func (h *Handler) RollbackDeployment(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusAccepted, h.deploymentOperationResponse(operation))
 }
+
+// HandleDeploymentWebhook processes inbound deployment provider webhooks (e.g. Vercel).
+// It verifies provider-specific cryptographic signatures (e.g. HMAC-SHA1 for Vercel)
+// using constant-time comparison before mutating any database state.
+// Invalid or missing signatures return 401 Unauthorized or 400 Bad Request immediately.
+func (h *Handler) HandleDeploymentWebhook(w http.ResponseWriter, r *http.Request) {
+	connectionID := chi.URLParam(r, "connectionId")
+	if _, ok := parseUUIDOrBadRequest(w, connectionID, "connection id"); !ok {
+		return
+	}
+
+	workspaceID := chi.URLParam(r, "workspaceId")
+	if workspaceID == "" {
+		workspaceID = r.URL.Query().Get("workspace_id")
+	}
+
+	// Capped body read (1 MiB DoS cap)
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "failed to read request body")
+		return
+	}
+
+	if workspaceID == "" {
+		writeError(w, http.StatusBadRequest, "workspace_id required for deployment webhook")
+		return
+	}
+
+	conn, err := h.deploymentRepository().GetProviderConnection(r.Context(), workspaceID, connectionID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "deployment connection not found")
+		return
+	}
+
+	if !conn.Enabled {
+		writeError(w, http.StatusForbidden, "deployment connection is disabled")
+		return
+	}
+
+	creds, err := h.deploymentCredentials(conn)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "deployment credentials are not configured")
+		return
+	}
+	defer deployment.ScrubBytes(creds.RawSecret)
+
+	p, err := h.deploymentRegistry().Get(conn.Provider)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "unsupported deployment provider")
+		return
+	}
+	if !p.Capabilities().Webhook {
+		writeError(w, http.StatusBadRequest, "provider does not support webhooks")
+		return
+	}
+
+	// Verify signature strictly before ANY database state mutation
+	_, err = p.ParseWebhook(r.Context(), deployment.WebhookRequest{
+		Headers:       r.Header,
+		RawBody:       body,
+		SigningSecret: creds.RawSecret,
+	})
+	if err != nil {
+		if errors.Is(err, deployment.ErrWebhookSignatureMissing) || errors.Is(err, deployment.ErrWebhookTimestampMalformed) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if errors.Is(err, deployment.ErrWebhookSignatureInvalid) || errors.Is(err, deployment.ErrWebhookTimestampExpired) {
+			writeError(w, http.StatusUnauthorized, "invalid webhook signature")
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	gateway := &deployment.EventGateway{
+		Repository: h.deploymentRepository(),
+		Providers:  h.deploymentRegistry(),
+		Find: func(ctx context.Context, wsID, providerName, provOpID string) (deployment.Operation, error) {
+			ops, err := h.deploymentRepository().ListOperations(ctx, wsID, "")
+			if err != nil {
+				return deployment.Operation{}, err
+			}
+			for _, op := range ops {
+				if op.ProviderOperationID != nil && *op.ProviderOperationID == provOpID {
+					return op, nil
+				}
+			}
+			return deployment.Operation{}, deployment.ErrNotFound
+		},
+	}
+
+	res, err := gateway.Handle(r.Context(), conn.WorkspaceID.String(), conn.Provider, creds.RawSecret, r.Header, body)
+	if err != nil {
+		if errors.Is(err, deployment.ErrNotFound) {
+			writeJSON(w, http.StatusOK, map[string]any{"status": "ignored", "reason": "operation not found"})
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to process deployment event")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"applied":   res.Applied,
+		"duplicate": res.Duplicate,
+		"event_id":  res.Event.ID.String(),
+	})
+}
+

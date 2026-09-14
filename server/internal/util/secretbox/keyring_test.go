@@ -211,3 +211,63 @@ func TestKeyRing_LoadKeyRing(t *testing.T) {
 		t.Fatalf("mismatch after env load: got %q, want %q", opened, plaintext)
 	}
 }
+
+// TestSecretBox_KeyRing satisfies ADR-0002 Section 7:
+// Validates multi-key rotation, sealing with primary key, opening with older keys, and rejection of unregistered keys.
+func TestSecretBox_KeyRing(t *testing.T) {
+	TestKeyRing_Rotation(t)
+	TestKeyRing_UnknownKeyID(t)
+}
+
+// TestSecretBox_LegacyFallback satisfies ADR-0002 Section 7:
+// Proves unversioned ciphertexts continue to decrypt seamlessly alongside versioned ciphertexts.
+func TestSecretBox_LegacyFallback(t *testing.T) {
+	TestKeyRing_LegacyFallback(t)
+}
+
+// TestBox_SealVersioned verifies that secretbox.Box can seal and open versioned payloads.
+func TestBox_SealVersioned(t *testing.T) {
+	key := generateKey(t)
+	box, err := New(key)
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+
+	plaintext := []byte("deployment token with key version metadata")
+	sealed, err := box.SealVersioned(1, plaintext)
+	if err != nil {
+		t.Fatalf("SealVersioned failed: %v", err)
+	}
+
+	if len(sealed) < MinVersionedLength {
+		t.Fatalf("sealed length %d too short", len(sealed))
+	}
+	if sealed[0] != VersionMagic {
+		t.Fatalf("expected magic byte 0x%x, got 0x%x", VersionMagic, sealed[0])
+	}
+	if sealed[1] != 1 {
+		t.Fatalf("expected key ID 1, got %d", sealed[1])
+	}
+
+	opened, err := box.Open(sealed)
+	if err != nil {
+		t.Fatalf("box.Open failed on versioned ciphertext: %v", err)
+	}
+	if !bytes.Equal(opened, plaintext) {
+		t.Fatalf("opened plaintext mismatch: got %q, want %q", opened, plaintext)
+	}
+
+	// Legacy unversioned must also open with the same box
+	legacySealed, err := box.Seal(plaintext)
+	if err != nil {
+		t.Fatalf("box.Seal failed: %v", err)
+	}
+	legacyOpened, err := box.Open(legacySealed)
+	if err != nil {
+		t.Fatalf("box.Open failed on legacy ciphertext: %v", err)
+	}
+	if !bytes.Equal(legacyOpened, plaintext) {
+		t.Fatalf("legacy opened plaintext mismatch: got %q, want %q", legacyOpened, plaintext)
+	}
+}
+

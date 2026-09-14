@@ -1190,14 +1190,20 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 	// Deployment provider credentials use their own key so rotating deployment
 	// access does not require rotating unrelated integration secrets.
+	if deploymentKeyRing, err := secretbox.LoadKeyRing(os.Getenv("MULTICA_DEPLOYMENT_SECRET_KEYRING"), os.Getenv("MULTICA_DEPLOYMENT_SECRET_PRIMARY_KEY")); err == nil {
+		h.DeploymentKeyRing = deploymentKeyRing
+	}
 	if deploymentKey, err := secretbox.LoadKey("MULTICA_DEPLOYMENT_SECRET_KEY"); err == nil {
 		box, err := secretbox.New(deploymentKey)
 		if err != nil {
 			slog.Error("deployment: secretbox.New failed; provider connections disabled", "error", err)
 		} else {
 			h.DeploymentSecretBox = box
+			if h.DeploymentKeyRing == nil {
+				h.DeploymentKeyRing, _ = secretbox.NewKeyRing(1, map[uint8][]byte{1: deploymentKey}, deploymentKey)
+			}
 		}
-	} else {
+	} else if h.DeploymentKeyRing == nil {
 		slog.Info("deployment provider connections disabled (MULTICA_DEPLOYMENT_SECRET_KEY not set)")
 	}
 
@@ -1425,6 +1431,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// the connection id in the path selects the workspace, provider, and
 	// decryption secret.
 	r.Post("/api/webhooks/vcs/{connectionId}", h.HandleVCSWebhook)
+	// Deployment provider webhooks (e.g. Vercel, Render). Authenticated via
+	// provider-specific HMAC signature schemes before state mutation.
+	r.Post("/api/webhooks/deployments/{workspaceId}/{connectionId}", h.HandleDeploymentWebhook)
+	r.Post("/api/webhooks/deployments/{connectionId}", h.HandleDeploymentWebhook)
 	// Stripe webhook (no Multica auth — Stripe signs the raw body
 	// with a shared secret, the multica-cloud upstream verifies. We
 	// only forward the bytes + the Stripe-Signature header; see

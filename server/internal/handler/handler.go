@@ -397,6 +397,7 @@ type Handler struct {
 	// deployment repository. It is nil when deployment credentials are not
 	// configured, which keeps the API fail-closed.
 	DeploymentSecretBox  *secretbox.Box
+	DeploymentKeyRing    *secretbox.KeyRing
 	DeploymentRepository deploymentcore.Repository
 	DeploymentProviders  *deploymentproviders.Registry
 	// PluginSurfaceTokens seal short-lived launch claims. Nil disables surface

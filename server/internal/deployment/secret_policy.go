@@ -1,6 +1,9 @@
 package deployment
 
 import (
+	"encoding/base64"
+	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -17,6 +20,11 @@ var SensitiveKeyNames = []string{
 	"password",
 	"auth_token",
 	"client_secret",
+	"bearer",
+	"credential",
+	"private_key",
+	"app_secret",
+	"webhook_secret",
 }
 
 // CredentialStatus describes the health and validation state of a stored provider credential.
@@ -101,3 +109,22 @@ func SanitizeConfig(cfg map[string]any) map[string]any {
 	}
 	return out
 }
+
+// InspectSecretRef inspects a stored base64-encoded secret reference to verify
+// if it contains valid SecretBox key version metadata (0x56 magic prefix + Key ID).
+func InspectSecretRef(secretRef string) (keyVersion uint8, isVersioned bool, err error) {
+	raw := strings.TrimSpace(secretRef)
+	if raw == "" {
+		return 0, false, errors.New("empty secret reference")
+	}
+	b, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil {
+		return 0, false, fmt.Errorf("invalid base64 secret reference: %w", err)
+	}
+	// Min versioned length: 1 (magic 0x56) + 1 (keyID) + 12 (nonce) + 16 (GCM tag) = 30
+	if len(b) >= 30 && b[0] == 0x56 {
+		return b[1], true, nil
+	}
+	return 0, false, nil
+}
+
