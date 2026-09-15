@@ -26,6 +26,7 @@ var (
 	ErrVercelTargetConfig         = errors.New("invalid vercel target configuration")
 	ErrVercelScope                = errors.New("vercel team scope is not accessible")
 	ErrVercelDeploymentRequest    = errors.New("invalid vercel deployment request")
+	ErrVercelRepositoryIDMissing  = errors.New("Vercel repository ID bulunamadı; target’ı yeniden bağlayın")
 	ErrVercelUnsupported          = errors.New("vercel operation is not supported")
 )
 
@@ -200,6 +201,7 @@ type vercelProject struct {
 	Link      *struct {
 		Type             string `json:"type"`
 		Repo             string `json:"repo"`
+		RepoID           string `json:"repoId"`
 		ProductionBranch string `json:"productionBranch"`
 	} `json:"link"`
 	Targets map[string]struct {
@@ -459,7 +461,11 @@ func projectTarget(project vercelProject, teamID string) core.RemoteTarget {
 	if webURL == "" && project.Name != "" {
 		webURL = "https://" + project.Name + ".vercel.app"
 	}
-	metadata, _ := json.Marshal(map[string]string{"team_id": teamID, "framework": project.Framework, "repository": repository, "repository_type": repositoryTypeValue})
+	repoID := ""
+	if project.Link != nil {
+		repoID = project.Link.RepoID
+	}
+	metadata, _ := json.Marshal(map[string]string{"team_id": teamID, "framework": project.Framework, "repository": repository, "repository_type": repositoryTypeValue, "repo_id": repoID})
 	return core.RemoteTarget{ExternalID: project.ID, Name: project.Name, Environment: "production", DefaultBranch: branch, WebURL: webURL, Metadata: metadata}
 }
 
@@ -557,16 +563,15 @@ func (p *VercelProvider) TriggerDeployment(ctx context.Context, req core.Deploym
 		return core.RemoteOperation{}, fmt.Errorf("%w: project, commit_sha, and git ref are required", ErrVercelDeploymentRequest)
 	}
 	repository, repositoryTypeValue, repoID, teamID := vercelTargetDeploymentConfig(req.ExternalTarget, req)
-	if repository == "" && repoID == "" {
-		return core.RemoteOperation{}, fmt.Errorf("%w: repository is required", ErrVercelDeploymentRequest)
+	if repoID == "" {
+		return core.RemoteOperation{}, ErrVercelRepositoryIDMissing
 	}
 	if repositoryTypeValue == "" {
 		repositoryTypeValue = repositoryType(repository)
 	}
 	gitSource := vercelGitSource{Type: repositoryTypeValue, Ref: ref, SHA: commitSHA}
-	if repoID != "" {
-		gitSource.RepoID = repoID
-	} else {
+	gitSource.RepoID = repoID
+	if repository != "" {
 		gitSource.Repo = normalizeRepository(repository)
 	}
 	body := map[string]any{

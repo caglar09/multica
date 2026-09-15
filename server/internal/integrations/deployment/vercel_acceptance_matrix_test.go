@@ -23,10 +23,10 @@ import (
 // vercelSandboxServer provides a high-fidelity local simulation of Vercel's REST API
 // and webhook lifecycle for Section 27 acceptance matrix verification.
 type vercelSandboxServer struct {
-	server       *httptest.Server
-	validToken   string
-	teamID       string
-	teamName     string
+	server        *httptest.Server
+	validToken    string
+	teamID        string
+	teamName      string
 	webhookSecret string
 
 	mu           sync.RWMutex
@@ -54,6 +54,7 @@ func newVercelSandboxServer() *vercelSandboxServer {
 		"link": map[string]any{
 			"type":             "github",
 			"repo":             "caglar09/multica",
+			"repoId":           "repo_existing_web",
 			"productionBranch": "main",
 		},
 		"targets": map[string]any{
@@ -134,10 +135,17 @@ func newVercelSandboxServer() *vercelSandboxServer {
 		}
 		name, _ := body["name"].(string)
 		newID := "prj_" + name
+		gitRepository, _ := body["gitRepository"].(map[string]any)
 		newProj := map[string]any{
 			"id":        newID,
 			"name":      name,
 			"framework": body["framework"],
+			"link": map[string]any{
+				"type":             gitRepository["type"],
+				"repo":             gitRepository["repo"],
+				"repoId":           "repo_" + name,
+				"productionBranch": "main",
+			},
 		}
 		s.mu.Lock()
 		s.projects[newID] = newProj
@@ -164,6 +172,10 @@ func newVercelSandboxServer() *vercelSandboxServer {
 		}
 		targetEnv, _ := body["target"].(string)
 		gitSource, _ := body["gitSource"].(map[string]any)
+		if repoID, _ := gitSource["repoId"].(string); repoID == "" {
+			http.Error(w, `{"error":{"message":"gitSource.repoId is required"}}`, http.StatusBadRequest)
+			return
+		}
 		sha, _ := gitSource["sha"].(string)
 
 		depID := fmt.Sprintf("dpl_vcl_%d", time.Now().UnixNano())
@@ -437,6 +449,10 @@ func TestVercelAcceptanceMatrix_Target_DiscoveryAndConfig(t *testing.T) {
 		if targets[0].DefaultBranch != "main" || targets[0].Name != "multica-web" {
 			t.Fatalf("target metadata mismatch: %+v", targets[0])
 		}
+		var metadata map[string]any
+		if err := json.Unmarshal(targets[0].Metadata, &metadata); err != nil || metadata["repo_id"] != "repo_existing_web" {
+			t.Fatalf("target repo_id metadata mismatch: %s", targets[0].Metadata)
+		}
 	})
 
 	// 2. Reject target creation without explicit confirmation
@@ -509,15 +525,23 @@ func TestVercelAcceptanceMatrix_Deployment_PreviewAndProductionE2E(t *testing.T)
 	ctx := context.Background()
 	repo := core.NewMemoryRepository()
 	provider := NewVercelProvider(sandbox.server.URL)
+	conn := core.ProviderConnection{Config: json.RawMessage(fmt.Sprintf(`{"team_id":"%s"}`, sandbox.teamID))}
+	creds := core.ConnectionCredentials{Config: conn.Config, RawSecret: []byte(sandbox.validToken)}
+	createdTarget, err := provider.CreateTarget(ctx, conn, creds, core.CreateTargetRequest{
+		Name: "created-web", Environment: "preview", Repository: "github.com/caglar09/multica", Branch: "main", Confirmed: true,
+	})
+	if err != nil {
+		t.Fatalf("CreateTarget before deployment failed: %v", err)
+	}
+	var createdMetadata map[string]any
+	if err := json.Unmarshal(createdTarget.Metadata, &createdMetadata); err != nil || createdMetadata["repo_id"] != "repo_created-web" {
+		t.Fatalf("created target repo_id metadata mismatch: %s", createdTarget.Metadata)
+	}
 
 	wsID := uuid.New()
 	targetID := uuid.New()
 
-	targetMetadata, _ := json.Marshal(map[string]string{
-		"team_id":         sandbox.teamID,
-		"repository":      "caglar09/multica",
-		"repository_type": "github",
-	})
+	targetMetadata := createdTarget.Metadata
 
 	// 1. Acceptance criterion 1: Preview deployment trigger succeeds and captures
 	// deployment URL and provider operation ID
@@ -530,8 +554,8 @@ func TestVercelAcceptanceMatrix_Deployment_PreviewAndProductionE2E(t *testing.T)
 			OperationID: previewOpID,
 			TargetID:    targetID,
 			ExternalTarget: core.RemoteTarget{
-				ExternalID:    "prj_existing_web",
-				Name:          "multica-web",
+				ExternalID:    createdTarget.ExternalID,
+				Name:          createdTarget.Name,
 				Environment:   "preview",
 				DefaultBranch: "main",
 				Metadata:      targetMetadata,
@@ -599,8 +623,8 @@ func TestVercelAcceptanceMatrix_Deployment_PreviewAndProductionE2E(t *testing.T)
 			OperationID: uuid.New(),
 			TargetID:    targetID,
 			ExternalTarget: core.RemoteTarget{
-				ExternalID:    "prj_existing_web",
-				Name:          "multica-web",
+				ExternalID:    createdTarget.ExternalID,
+				Name:          createdTarget.Name,
 				Environment:   "production",
 				DefaultBranch: "main",
 				Metadata:      targetMetadata,
@@ -634,8 +658,8 @@ func TestVercelAcceptanceMatrix_Deployment_PreviewAndProductionE2E(t *testing.T)
 			OperationID: uuid.New(),
 			TargetID:    targetID,
 			ExternalTarget: core.RemoteTarget{
-				ExternalID:  "prj_existing_web",
-				Name:        "multica-web",
+				ExternalID:  createdTarget.ExternalID,
+				Name:        createdTarget.Name,
 				Environment: "preview",
 				Metadata:    targetMetadata,
 			},

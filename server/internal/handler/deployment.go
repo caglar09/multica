@@ -399,6 +399,9 @@ func targetSourcePolicy(input deploymentTargetRequest, metadata json.RawMessage,
 	}
 	config["repository"] = repository
 	config["default_branch"] = branch
+	if repoID := targetSourceValue(remoteConfig, "repo_id", "repoId"); repoID != "" {
+		config["repo_id"] = repoID
+	}
 	return mustJSON(config), repository, branch, nil
 }
 
@@ -768,6 +771,11 @@ func (h *Handler) CreateDeploymentProviderTarget(w http.ResponseWriter, r *http.
 			return
 		}
 		writeError(w, http.StatusBadGateway, "provider target creation failed")
+		return
+	}
+	config, _, _, err = targetSourcePolicy(input, remote.Metadata, "")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if strings.TrimSpace(remote.ExternalID) == "" {

@@ -190,7 +190,7 @@ func TestVercelProviderTriggersGitDeploymentWithExplicitRevision(t *testing.T) {
 		Environment: "production", CommitSHA: "abc123", Branch: "release/1",
 		ExternalTarget: core.RemoteTarget{
 			ExternalID: "prj_1", Name: "web", DefaultBranch: "main",
-			Metadata: json.RawMessage(`{"repository":"acme/web","repository_type":"github","team_id":"team_1"}`),
+			Metadata: json.RawMessage(`{"repository":"acme/web","repository_type":"github","repo_id":"repo_1","team_id":"team_1"}`),
 		},
 		Credentials: core.ConnectionCredentials{RawSecret: []byte("test-token")},
 	})
@@ -207,8 +207,29 @@ func TestVercelProviderTriggersGitDeploymentWithExplicitRevision(t *testing.T) {
 		t.Fatalf("request = %#v", request)
 	}
 	gitSource := request["gitSource"].(map[string]any)
-	if gitSource["type"] != "github" || gitSource["repo"] != "acme/web" || gitSource["ref"] != "release/1" || gitSource["sha"] != "abc123" {
+	if gitSource["type"] != "github" || gitSource["repoId"] != "repo_1" || gitSource["repo"] != "acme/web" || gitSource["ref"] != "release/1" || gitSource["sha"] != "abc123" {
 		t.Fatalf("gitSource = %#v", gitSource)
+	}
+}
+
+func TestVercelProviderRejectsDeploymentWithoutRepositoryID(t *testing.T) {
+	called := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		t.Fatal("Vercel deployment request must not be sent without repo_id")
+	}))
+	defer server.Close()
+
+	_, err := NewVercelProvider(server.URL).TriggerDeployment(context.Background(), core.DeploymentRequest{
+		CommitSHA: "abc123", Branch: "main",
+		ExternalTarget: core.RemoteTarget{
+			ExternalID: "prj_1",
+			Metadata:   json.RawMessage(`{"repository":"acme/web","repository_type":"github"}`),
+		},
+		Credentials: core.ConnectionCredentials{RawSecret: []byte("test-token")},
+	})
+	if !errors.Is(err, ErrVercelRepositoryIDMissing) || called {
+		t.Fatalf("missing repo_id error=%v called=%v", err, called)
 	}
 }
 
