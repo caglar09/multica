@@ -1467,7 +1467,12 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 									canControl={isWorkspaceAdmin}
 								/>
 							) : contentView === "deployments" ? (
-								<ProjectDeploymentsSection projectId={projectId} />
+								<div
+									className="flex-1 overflow-y-auto p-6 lg:p-8"
+									data-testid="project-deployments-tab-content"
+								>
+									<ProjectDeploymentsSection projectId={projectId} />
+								</div>
 							) : (
 								<ProjectReport projectId={projectId} />
 							)}
