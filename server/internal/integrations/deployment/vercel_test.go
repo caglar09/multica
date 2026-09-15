@@ -98,15 +98,22 @@ func TestVercelProviderCreateRequiresConfirmationAndValidConfig(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Fatal(err)
 			}
-			if body["name"] != "my-app" || body["framework"] != "nextjs" || body["rootDirectory"] != "apps/web" || body["buildCommand"] != "pnpm build" {
+			if body["name"] == "my-app" && (body["framework"] != "nextjs" || body["rootDirectory"] != "apps/web" || body["buildCommand"] != "pnpm build") {
 				t.Fatalf("create body = %#v", body)
 			}
 			if _, ok := body["gitBranch"]; ok {
 				t.Fatalf("create body must not contain top-level gitBranch: %#v", body)
 			}
-			gitRepository, ok := body["gitRepository"].(map[string]any)
-			if !ok || gitRepository["type"] != "github" || gitRepository["repo"] != "owner/repo" {
-				t.Fatalf("gitRepository = %#v", body["gitRepository"])
+			if body["name"] == "my-app" {
+				gitRepository, ok := body["gitRepository"].(map[string]any)
+				if !ok || gitRepository["type"] != "github" || gitRepository["repo"] != "owner/repo" {
+					t.Fatalf("gitRepository = %#v", body["gitRepository"])
+				}
+			}
+			if body["name"] == "custom-app" {
+				if _, ok := body["framework"]; ok {
+					t.Fatalf("custom create body must omit framework: %#v", body)
+				}
 			}
 			json.NewEncoder(w).Encode(map[string]any{"id": "prj_new", "name": "my-app", "framework": "nextjs"})
 		default:
@@ -136,6 +143,12 @@ func TestVercelProviderCreateRequiresConfirmationAndValidConfig(t *testing.T) {
 	})
 	if err != nil || target.ExternalID != "prj_new" || !createCalled {
 		t.Fatalf("created target=%+v err=%v called=%v", target, err, createCalled)
+	}
+	_, err = provider.CreateTarget(context.Background(), conn, creds, core.CreateTargetRequest{
+		Name: "custom-app", Confirmed: true, Framework: "custom", Repository: "owner/repo", Branch: "release",
+	})
+	if err != nil {
+		t.Fatalf("custom framework create: %v", err)
 	}
 }
 

@@ -347,6 +347,15 @@ func (p *VercelProvider) ValidateTargetConfig(req core.CreateTargetRequest) erro
 	return err
 }
 
+func isSupportedVercelFramework(value string) bool {
+	switch strings.TrimSpace(value) {
+	case "nextjs", "vite", "remix", "astro", "nuxtjs":
+		return true
+	default:
+		return false
+	}
+}
+
 func (p *VercelProvider) CreateTarget(ctx context.Context, conn core.ProviderConnection, creds core.ConnectionCredentials, req core.CreateTargetRequest) (core.RemoteTarget, error) {
 	if !req.Confirmed && !req.Confirm {
 		return core.RemoteTarget{}, ErrVercelConfirmationRequired
@@ -368,7 +377,7 @@ func (p *VercelProvider) CreateTarget(ctx context.Context, conn core.ProviderCon
 		return core.RemoteTarget{}, err
 	}
 	body := map[string]any{"name": name}
-	if config.Framework != "" {
+	if isSupportedVercelFramework(config.Framework) {
 		body["framework"] = config.Framework
 	}
 	if config.RootDirectory != "" {
