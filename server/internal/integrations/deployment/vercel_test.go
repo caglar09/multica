@@ -115,6 +115,11 @@ func TestVercelProviderCreateRequiresConfirmationAndValidConfig(t *testing.T) {
 					t.Fatalf("custom create body must omit framework: %#v", body)
 				}
 			}
+			if body["name"] == "root-app" {
+				if _, ok := body["rootDirectory"]; ok {
+					t.Fatalf("root create body must omit rootDirectory: %#v", body)
+				}
+			}
 			json.NewEncoder(w).Encode(map[string]any{"id": "prj_new", "name": "my-app", "framework": "nextjs"})
 		default:
 			http.NotFound(w, r)
@@ -149,6 +154,14 @@ func TestVercelProviderCreateRequiresConfirmationAndValidConfig(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("custom framework create: %v", err)
+	}
+	for _, rootDirectory := range []string{"", ".", "./"} {
+		_, err = provider.CreateTarget(context.Background(), conn, creds, core.CreateTargetRequest{
+			Name: "root-app", Confirmed: true, RootDirectory: rootDirectory,
+		})
+		if err != nil {
+			t.Fatalf("root directory %q create: %v", rootDirectory, err)
+		}
 	}
 }
 

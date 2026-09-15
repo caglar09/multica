@@ -71,6 +71,7 @@ describe("Framework Recipes", () => {
     const defaultRecipe = detectRecipe();
     expect(defaultRecipe.framework).toBe("custom");
     expect(detectRecipe({}).framework).toBe("custom");
+    expect(analyzeRepository({}).rootDirectory).toBe("");
   });
 
   it("falls back to custom if unrecognized files provided", () => {

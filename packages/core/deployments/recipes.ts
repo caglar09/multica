@@ -7,7 +7,7 @@ export const FRAMEWORK_RECIPES: readonly DeploymentRecipe[] = [
     framework: "nextjs",
     description:
       "Production-grade React framework with hybrid static & server rendering",
-    defaultRootDir: "./",
+    defaultRootDir: "",
     defaultBuildCommand: "npm run build",
     defaultOutputDir: ".next",
     defaultInstallCommand: "npm install",
@@ -18,7 +18,7 @@ export const FRAMEWORK_RECIPES: readonly DeploymentRecipe[] = [
     name: "Vite",
     framework: "vite",
     description: "Next Generation Frontend Tooling for modern web projects",
-    defaultRootDir: "./",
+    defaultRootDir: "",
     defaultBuildCommand: "npm run build",
     defaultOutputDir: "dist",
     defaultInstallCommand: "npm install",
@@ -30,7 +30,7 @@ export const FRAMEWORK_RECIPES: readonly DeploymentRecipe[] = [
     framework: "remix",
     description:
       "Full stack web framework focused on web standards and modern UX",
-    defaultRootDir: "./",
+    defaultRootDir: "",
     defaultBuildCommand: "npm run build",
     defaultOutputDir: "build",
     defaultInstallCommand: "npm install",
@@ -41,7 +41,7 @@ export const FRAMEWORK_RECIPES: readonly DeploymentRecipe[] = [
     name: "Astro",
     framework: "astro",
     description: "The web framework for content-driven websites",
-    defaultRootDir: "./",
+    defaultRootDir: "",
     defaultBuildCommand: "npm run build",
     defaultOutputDir: "dist",
     defaultInstallCommand: "npm install",
@@ -52,7 +52,7 @@ export const FRAMEWORK_RECIPES: readonly DeploymentRecipe[] = [
     name: "Nuxt",
     framework: "nuxtjs",
     description: "Intuitive Vue framework for hybrid web applications",
-    defaultRootDir: "./",
+    defaultRootDir: "",
     defaultBuildCommand: "npm run build",
     defaultOutputDir: ".output",
     defaultInstallCommand: "npm install",
@@ -64,7 +64,7 @@ export const FRAMEWORK_RECIPES: readonly DeploymentRecipe[] = [
     framework: "static",
     description:
       "Pre-rendered static HTML, CSS, and client-side JavaScript assets",
-    defaultRootDir: "./",
+    defaultRootDir: "",
     defaultBuildCommand: "",
     defaultOutputDir: "public",
     defaultInstallCommand: "",
@@ -75,7 +75,7 @@ export const FRAMEWORK_RECIPES: readonly DeploymentRecipe[] = [
     name: "Other / Custom",
     framework: "custom",
     description: "Custom project structure and build configuration",
-    defaultRootDir: "./",
+    defaultRootDir: "",
     defaultBuildCommand: "",
     defaultOutputDir: "",
     defaultInstallCommand: "",
@@ -172,10 +172,10 @@ function rootDirectoryFor(
     files
       .filter((file) => /(^|\/)package\.json$/i.test(file))
       .map((file) => file.replace(/\/package\.json$/i, ""))
-      .map((root) => root || "./"),
+      .map((root) => root || ""),
   );
   if (packageRoots.length === 1) return packageRoots[0]!;
-  return roots[0] ?? "./";
+  return roots[0] ?? "";
 }
 
 function repositorySuitabilityWarnings(
@@ -341,7 +341,7 @@ export function getRecipe(frameworkIdOrFramework: string): DeploymentRecipe {
       name: frameworkIdOrFramework,
       framework: frameworkIdOrFramework,
       description: "Custom configuration",
-      defaultRootDir: "./",
+      defaultRootDir: "",
       defaultBuildCommand: "",
       defaultOutputDir: "",
       defaultInstallCommand: "",
