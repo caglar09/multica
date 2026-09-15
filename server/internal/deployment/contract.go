@@ -31,6 +31,20 @@ type FinalProviderError struct{ Err error }
 func (e *FinalProviderError) Error() string { return fmt.Sprint(e.Err) }
 func (e *FinalProviderError) Unwrap() error { return e.Err }
 
+// ProviderAPIError carries only the safe message and HTTP status returned by a
+// provider API. Adapters must redact the message before constructing it.
+type ProviderAPIError struct {
+	StatusCode int
+	Message    string
+}
+
+func (e *ProviderAPIError) Error() string {
+	if e.Message == "" {
+		return fmt.Sprintf("provider request returned status %d", e.StatusCode)
+	}
+	return fmt.Sprintf("provider request returned status %d: %s", e.StatusCode, e.Message)
+}
+
 // CapabilitySet defines the granular feature set supported by a deployment provider.
 type CapabilitySet struct {
 	Trigger         bool `json:"trigger"`

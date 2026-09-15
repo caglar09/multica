@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -14,6 +16,15 @@ import (
 	providers "github.com/multica-ai/multica/server/internal/integrations/deployment"
 	"github.com/multica-ai/multica/server/internal/util/secretbox"
 )
+
+type failingProviderTargetCreator struct {
+	*providers.FakeProvider
+	err error
+}
+
+func (p *failingProviderTargetCreator) CreateTarget(context.Context, deployment.ProviderConnection, deployment.ConnectionCredentials, deployment.CreateTargetRequest) (deployment.RemoteTarget, error) {
+	return deployment.RemoteTarget{}, p.err
+}
 
 type failingTargetRepository struct {
 	*deployment.MemoryRepository
@@ -126,6 +137,49 @@ func TestDeploymentProviderTargetCreateRequiresConfirmationAndBindsExternalID(t 
 	}
 	if len(repoTargets(t, repo, workspaceID)) != 1 {
 		t.Fatal("confirmed create did not persist local target")
+	}
+}
+
+func TestDeploymentProviderTargetCreateExposesSafeProviderErrorAndStructuredLog(t *testing.T) {
+	h, _, _, mockDB, workspaceID, connection := newTargetFlowFixture(t)
+	provider := &failingProviderTargetCreator{
+		FakeProvider: providers.NewFakeProvider(),
+		err: &deployment.ProviderAPIError{
+			StatusCode: http.StatusForbidden,
+			Message:    "GitHub repository access denied: token=vercel-secret",
+		},
+	}
+	registry := providers.NewRegistry()
+	if err := registry.Register(provider); err != nil {
+		t.Fatal(err)
+	}
+	h.DeploymentProviders = registry
+
+	var logs strings.Builder
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+
+	req := targetRequest(t, http.MethodPost, "/api/workspaces/"+workspaceID.String()+"/deployment-providers/connections/"+connection.ID.String()+"/targets", map[string]any{
+		"connection_id": connection.ID.String(), "name": "GitHub app", "environment": "preview",
+		"repository": "owner/repo", "branch": "main", "confirmed": true,
+	}, workspaceID, "admin", mockDB)
+	rec := httptest.NewRecorder()
+	h.CreateDeploymentProviderTarget(rec, req)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("provider failure status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "GitHub repository access denied") || strings.Contains(rec.Body.String(), "vercel-secret") {
+		t.Fatalf("unsafe provider response: %s", rec.Body.String())
+	}
+	logOutput := logs.String()
+	for _, field := range []string{"provider=fake", "operation=create_target", "http_status=403", "provider_error_message"} {
+		if !strings.Contains(logOutput, field) {
+			t.Fatalf("structured log missing %q: %s", field, logOutput)
+		}
+	}
+	if strings.Contains(logOutput, "vercel-secret") {
+		t.Fatalf("provider secret leaked into structured log: %s", logOutput)
 	}
 }
 
