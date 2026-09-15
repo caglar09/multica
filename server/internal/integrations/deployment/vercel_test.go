@@ -98,8 +98,15 @@ func TestVercelProviderCreateRequiresConfirmationAndValidConfig(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Fatal(err)
 			}
-			if body["name"] != "my-app" || body["framework"] != "nextjs" || body["rootDirectory"] != "apps/web" || body["buildCommand"] != "pnpm build" || body["gitBranch"] != "release" {
+			if body["name"] != "my-app" || body["framework"] != "nextjs" || body["rootDirectory"] != "apps/web" || body["buildCommand"] != "pnpm build" {
 				t.Fatalf("create body = %#v", body)
+			}
+			if _, ok := body["gitBranch"]; ok {
+				t.Fatalf("create body must not contain top-level gitBranch: %#v", body)
+			}
+			gitRepository, ok := body["gitRepository"].(map[string]any)
+			if !ok || gitRepository["type"] != "github" || gitRepository["repo"] != "owner/repo" {
+				t.Fatalf("gitRepository = %#v", body["gitRepository"])
 			}
 			json.NewEncoder(w).Encode(map[string]any{"id": "prj_new", "name": "my-app", "framework": "nextjs"})
 		default:

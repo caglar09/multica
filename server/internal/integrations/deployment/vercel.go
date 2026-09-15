@@ -379,9 +379,6 @@ func (p *VercelProvider) CreateTarget(ctx context.Context, conn core.ProviderCon
 	}
 	if repository := strings.TrimSuffix(strings.TrimSpace(req.Repository), ".git"); repository != "" {
 		gitRepository := map[string]string{"type": repositoryType(repository), "repo": normalizeRepository(repository)}
-		if branch := strings.TrimSpace(req.Branch); branch != "" {
-			body["gitBranch"] = branch
-		}
 		body["gitRepository"] = gitRepository
 	}
 	query := ""
