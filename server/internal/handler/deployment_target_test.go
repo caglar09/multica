@@ -35,6 +35,19 @@ func (r *failingTargetRepository) CreateTarget(context.Context, deployment.Creat
 	return deployment.Target{}, r.err
 }
 
+type repositoryIDTargetProvider struct {
+	*providers.FakeProvider
+}
+
+func (p *repositoryIDTargetProvider) CreateTarget(ctx context.Context, conn deployment.ProviderConnection, creds deployment.ConnectionCredentials, req deployment.CreateTargetRequest) (deployment.RemoteTarget, error) {
+	target, err := p.FakeProvider.CreateTarget(ctx, conn, creds, req)
+	if err != nil {
+		return deployment.RemoteTarget{}, err
+	}
+	target.Metadata = json.RawMessage(`{"repository":"owner/repo","repository_type":"github","repo_id":"repo_new"}`)
+	return target, nil
+}
+
 func newTargetFlowFixture(t *testing.T) (*Handler, *deployment.MemoryRepository, *providers.FakeProvider, *mockDeploymentDB, uuid.UUID, deployment.ProviderConnection) {
 	t.Helper()
 	h, repo, fake, mockDB := setupDeploymentTestHandler()
@@ -74,7 +87,7 @@ func TestDeploymentTargetAttachVerifiesExternalTargetAndPersistsPolicy(t *testin
 	h, repo, fake, mockDB, workspaceID, connection := newTargetFlowFixture(t)
 	remote, err := fake.CreateTarget(context.Background(), deployment.ProviderConnection{}, deployment.ConnectionCredentials{}, deployment.CreateTargetRequest{
 		Name: "existing", Environment: "production", Repository: "owner/repo", Branch: "main", Confirmed: true,
-		Config: json.RawMessage(`{"repository":"owner/repo","default_branch":"main"}`),
+		Config: json.RawMessage(`{"repository":"owner/repo","default_branch":"main","repo_id":"repo_existing"}`),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -100,13 +113,19 @@ func TestDeploymentTargetAttachVerifiesExternalTargetAndPersistsPolicy(t *testin
 	if target.ExternalID == nil || *target.ExternalID != remote.ExternalID || string(target.Config) == "" {
 		t.Fatalf("target=%+v", target)
 	}
-	if !bytes.Contains(target.Config, []byte(`"repository":"owner/repo"`)) || !bytes.Contains(target.Config, []byte(`"default_branch":"release"`)) {
+	if !bytes.Contains(target.Config, []byte(`"repository":"owner/repo"`)) || !bytes.Contains(target.Config, []byte(`"default_branch":"release"`)) || !bytes.Contains(target.Config, []byte(`"repo_id":"repo_existing"`)) {
 		t.Fatalf("source policy was not persisted: %s", target.Config)
 	}
 }
 
 func TestDeploymentProviderTargetCreateRequiresConfirmationAndBindsExternalID(t *testing.T) {
 	h, repo, fake, mockDB, workspaceID, connection := newTargetFlowFixture(t)
+	provider := &repositoryIDTargetProvider{FakeProvider: fake}
+	registry := providers.NewRegistry()
+	if err := registry.Register(provider); err != nil {
+		t.Fatal(err)
+	}
+	h.DeploymentProviders = registry
 	base := map[string]any{
 		"connection_id": connection.ID.String(), "name": "New project", "environment": "preview",
 		"repository": "owner/repo", "branch": "develop", "config": map[string]any{"framework": "nextjs"},
@@ -137,6 +156,10 @@ func TestDeploymentProviderTargetCreateRequiresConfirmationAndBindsExternalID(t 
 	}
 	if len(repoTargets(t, repo, workspaceID)) != 1 {
 		t.Fatal("confirmed create did not persist local target")
+	}
+	target := repoTargets(t, repo, workspaceID)[0]
+	if !bytes.Contains(target.Config, []byte(`"repo_id":"repo_new"`)) {
+		t.Fatalf("created target repository id was not persisted: %+v", target)
 	}
 }
 
