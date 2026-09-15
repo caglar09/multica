@@ -257,6 +257,8 @@
     "default_target_name": "Deployment Target",
     "default_prod_target_name": "Production Target",
     "default_project_name": "Deployment Project",
-    "default_provider_name": "Vercel"
+    "default_provider_name": "Vercel",
+    "unlink_target": "Unlink target",
+    "unlink_target_confirm": "Unlink this deployment target?"
   }
 }

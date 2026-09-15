@@ -255,6 +255,8 @@
     "default_target_name": "部署目标",
     "default_prod_target_name": "生产目标",
     "default_project_name": "部署项目",
-    "default_provider_name": "Vercel"
+    "default_provider_name": "Vercel",
+    "unlink_target": "解除目标连接",
+    "unlink_target_confirm": "要解除此部署目标的连接吗？"
   }
 }

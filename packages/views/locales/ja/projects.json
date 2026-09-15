@@ -255,6 +255,8 @@
     "default_target_name": "デプロイターゲット",
     "default_prod_target_name": "本番ターゲット",
     "default_project_name": "デプロイプロジェクト",
-    "default_provider_name": "Vercel"
+    "default_provider_name": "Vercel",
+    "unlink_target": "ターゲットのリンクを解除",
+    "unlink_target_confirm": "このデプロイターゲットのリンクを解除しますか？"
   }
 }

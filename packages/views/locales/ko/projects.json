@@ -255,6 +255,8 @@
     "default_target_name": "배포 타깃",
     "default_prod_target_name": "프로덕션 타깃",
     "default_project_name": "배포 프로젝트",
-    "default_provider_name": "Vercel"
+    "default_provider_name": "Vercel",
+    "unlink_target": "대상 연결 해제",
+    "unlink_target_confirm": "이 배포 대상을 연결 해제할까요?"
   }
 }
