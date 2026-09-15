@@ -15,6 +15,7 @@ const mockMutateCreateProvider = vi.hoisted(() => vi.fn());
 const mockMutatePromote = vi.hoisted(() => vi.fn());
 const mockMutateRollback = vi.hoisted(() => vi.fn());
 const mockMutateCancel = vi.hoisted(() => vi.fn());
+const mockMutateDelete = vi.hoisted(() => vi.fn());
 
 vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "ws-test",
@@ -42,6 +43,10 @@ vi.mock("@multica/core/deployments/mutations", () => ({
   useCancelDeployment: () => ({
     mutate: mockMutateCancel,
     mutateAsync: mockMutateCancel,
+  }),
+  useDeleteDeploymentTarget: () => ({
+    mutate: mockMutateDelete,
+    isPending: false,
   }),
 }));
 
@@ -185,5 +190,26 @@ describe("ProjectDeploymentsSection", () => {
         }),
       );
     });
+  });
+
+  it("unlinks a target only after confirmation", async () => {
+    const user = userEvent.setup();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    renderWithI18n(
+      <QueryClientProvider client={queryClient}>
+        <ProjectDeploymentsSection
+          projectId="p_1"
+          targets={mockTargets}
+          operations={mockOperations}
+        />
+      </QueryClientProvider>,
+    );
+
+    await user.click(screen.getByTestId("unlink-target-tgt_preview"));
+
+    expect(confirm).toHaveBeenCalled();
+    expect(mockMutateDelete).toHaveBeenCalledWith("tgt_preview");
+    confirm.mockRestore();
   });
 });

@@ -8,6 +8,7 @@ import {
   Rocket,
   GitCommit,
   ExternalLink,
+  Unlink,
 } from "lucide-react";
 import { Button } from "@multica/ui/components/ui/button";
 import { Badge } from "@multica/ui/components/ui/badge";
@@ -29,6 +30,7 @@ import {
   usePromoteDeployment,
   useRollbackDeployment,
   useCancelDeployment,
+  useDeleteDeploymentTarget,
 } from "@multica/core/deployments/mutations";
 import {
   deploymentTargetsOptions,
@@ -117,6 +119,12 @@ export function ProjectDeploymentsSection({
   const promoteMutation = usePromoteDeployment();
   const rollbackMutation = useRollbackDeployment();
   const cancelMutation = useCancelDeployment();
+  const deleteTargetMutation = useDeleteDeploymentTarget();
+
+  const handleUnlinkTarget = (target: DeploymentTarget) => {
+    if (!window.confirm(t(($) => $.deployments.unlink_target_confirm))) return;
+    deleteTargetMutation.mutate(target.id);
+  };
 
   const vercelConnection =
     connections.find((c) => c.provider === "vercel") || connections[0];
@@ -289,20 +297,33 @@ export function ProjectDeploymentsSection({
                       ) : null}
                     </div>
 
-                    <Button
-                      size="sm"
-                      variant={isProd ? "destructive" : "default"}
-                      onClick={() => handleTriggerDeploy(target)}
-                      className="gap-1.5 h-8 text-xs font-medium"
-                      data-testid={`trigger-deploy-${target.id}`}
-                    >
-                      <Rocket className="size-3" />
-                      <span>
-                        {isProd
-                          ? t(($) => $.deployments.deploy_prod)
-                          : t(($) => $.deployments.deploy_preview)}
-                      </span>
-                    </Button>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant={isProd ? "destructive" : "default"}
+                        onClick={() => handleTriggerDeploy(target)}
+                        className="gap-1.5 h-8 text-xs font-medium"
+                        data-testid={`trigger-deploy-${target.id}`}
+                      >
+                        <Rocket className="size-3" />
+                        <span>
+                          {isProd
+                            ? t(($) => $.deployments.deploy_prod)
+                            : t(($) => $.deployments.deploy_preview)}
+                        </span>
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleUnlinkTarget(target)}
+                        disabled={deleteTargetMutation.isPending}
+                        className="gap-1.5 h-8 text-xs font-medium"
+                        data-testid={`unlink-target-${target.id}`}
+                      >
+                        <Unlink className="size-3" />
+                        <span>{t(($) => $.deployments.unlink_target)}</span>
+                      </Button>
+                    </div>
                   </div>
                 </div>
               );
