@@ -113,6 +113,7 @@ export interface DeploymentOperation {
   max_attempts: number;
   provider_operation_id?: string | null;
   request: {
+    repository?: string;
     git_ref?: string;
     commit_sha?: string;
     commit_message?: string;
@@ -132,6 +133,13 @@ export interface DeploymentOperation {
   last_error?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface DeploymentSourceRevision {
+  repository: string;
+  git_ref: string;
+  commit_sha: string;
+  commit_message?: string;
 }
 
 export interface DiscoveredVercelProject {
