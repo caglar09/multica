@@ -17,6 +17,7 @@ import { useDisconnectDeploymentConnection } from "@multica/core/deployments/mut
 import type { DeploymentProviderConnection } from "@multica/core/types";
 import { DisconnectProviderConfirmDialog } from "../../deployments";
 import { ConnectVercelDialog } from "./connect-vercel-dialog";
+import { ConfigureVercelWebhookDialog } from "./configure-vercel-webhook-dialog";
 import { useT } from "../../i18n";
 import { SettingsCard, SettingsSection, SettingsTab } from "./settings-layout";
 
@@ -71,6 +72,8 @@ export function DeploymentProvidersTab() {
   const [disconnectTarget, setDisconnectTarget] =
     useState<DeploymentProviderConnection | null>(null);
   const [connectVercelOpen, setConnectVercelOpen] = useState(false);
+  const [webhookConnection, setWebhookConnection] =
+    useState<DeploymentProviderConnection | null>(null);
 
   const handleConfirmDisconnect = async () => {
     if (!disconnectTarget) return;
@@ -200,9 +203,16 @@ export function DeploymentProvidersTab() {
                         </div>
                         {conn.provider.toLowerCase() === "vercel" && conn.webhook_url ? (
                           <div className="mt-1 flex flex-col gap-0.5 text-xs">
-                            <span className="text-muted-foreground">
-                              {t(($) => $.deployment_providers.webhook_url_label)}
-                            </span>
+                            <div className="flex items-center gap-2">
+                              <span className="text-muted-foreground">
+                                {t(($) => $.deployment_providers.webhook_url_label)}
+                              </span>
+                              <Badge variant="outline" className="text-[10px]">
+                                {conn.webhook_status === "configured"
+                                  ? t(($) => $.deployment_providers.webhook_status_configured)
+                                  : t(($) => $.deployment_providers.webhook_status_polling_only)}
+                              </Badge>
+                            </div>
                             <code className="break-all text-muted-foreground" data-testid={`connection-webhook-url-${conn.id}`}>
                               {conn.webhook_url}
                             </code>
@@ -213,18 +223,33 @@ export function DeploymentProvidersTab() {
 
                     {/* Actions */}
                     {canManage ? (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setDisconnectTarget(conn)}
-                        className="text-xs text-destructive hover:bg-destructive/10 hover:text-destructive gap-1.5 h-8"
-                        data-testid={`disconnect-connection-button-${conn.id}`}
-                      >
-                        <Unplug className="size-3.5" />
-                        <span>
-                          {t(($) => $.deployment_providers.disconnect)}
-                        </span>
-                      </Button>
+                      <div className="flex flex-wrap gap-2">
+                        {conn.provider.toLowerCase() === "vercel" ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setWebhookConnection(conn)}
+                            className="text-xs gap-1.5 h-8"
+                            data-testid={`configure-webhook-button-${conn.id}`}
+                          >
+                            {conn.webhook_configured
+                              ? t(($) => $.deployment_providers.rotate_webhook)
+                              : t(($) => $.deployment_providers.configure_webhook)}
+                          </Button>
+                        ) : null}
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setDisconnectTarget(conn)}
+                          className="text-xs text-destructive hover:bg-destructive/10 hover:text-destructive gap-1.5 h-8"
+                          data-testid={`disconnect-connection-button-${conn.id}`}
+                        >
+                          <Unplug className="size-3.5" />
+                          <span>
+                            {t(($) => $.deployment_providers.disconnect)}
+                          </span>
+                        </Button>
+                      </div>
                     ) : null}
                   </CardContent>
                 </Card>
@@ -342,6 +367,16 @@ export function DeploymentProvidersTab() {
         open={connectVercelOpen}
         onOpenChange={setConnectVercelOpen}
       />
+
+      {webhookConnection ? (
+        <ConfigureVercelWebhookDialog
+          open={!!webhookConnection}
+          onOpenChange={(open) => {
+            if (!open) setWebhookConnection(null);
+          }}
+          connection={webhookConnection}
+        />
+      ) : null}
     </SettingsTab>
   );
 }

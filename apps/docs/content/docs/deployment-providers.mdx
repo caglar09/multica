@@ -22,16 +22,15 @@ The deployment control plane runs as a generic, self-contained subsystem inside 
 
 ## Multica Cloud Setup (OAuth 2.0)
 
-On Multica Cloud, Vercel connects through the official Vercel Integration flow.
+On Multica Cloud, Vercel connects through the configured OAuth flow. Account
+Webhooks are a separate, optional delivery mechanism.
 
 ### 1. Configure the Vercel Integration
 
-1. Go to the [Vercel Integrations Console](https://vercel.com/dashboard/integrations/console).
-2. Create a new Integration with the following settings:
-   - **Redirect URI:** `https://app.multica.ai/api/integrations/deployment/vercel/callback`
-   - **Webhook URL:** `/api/webhooks/deployments/{workspaceId}/{connectionId}` (use the exact URL returned for the connection)
-   - **Permissions:** Deployments (Read/Write), Projects (Read), Teams (Read), User (Read).
-3. Subscribe to deployment webhook events: `deployment.created`, `deployment.building`, `deployment.ready`, `deployment.error`, `deployment.canceled`.
+1. Register the OAuth application with the configured redirect URI:
+   `https://app.multica.ai/api/integrations/deployment/vercel/callback`.
+2. Configure the OAuth client ID and secret in Multica. OAuth setup does not require an Account Webhook secret.
+3. If a separate Vercel Integration webhook is enabled, configure it in the Vercel Integrations Console and verify it with that Integration's Integration Secret / Client Secret. Never use a PAT or Account Webhook secret for this flow.
 
 ### 2. Environment Variables
 
@@ -67,7 +66,7 @@ Self-hosted Multica instances can connect to Vercel without creating an OAuth Ma
 
 1. In your self-hosted Multica workspace, navigate to **Settings → Integrations → Deployment Providers**.
 2. Click **Connect Vercel** and select **Personal Access Token (PAT)**.
-3. Enter your connection name, paste the token, provide the Vercel webhook signing secret, and optionally provide your Team ID / Slug.
+3. Enter your connection name, paste the token, and optionally provide your Team ID / Slug. A webhook secret is not required to connect.
 4. Click **Verify & Connect**. Multica validates your token with Vercel before storing it.
 
 <Callout type="info">
@@ -76,14 +75,21 @@ The connection credentials are encrypted using your server's `SecretBox` master 
 
 ### 3. Inbound Webhook Configuration
 
-To receive push status notifications for self-hosted instances:
+Webhook delivery is optional. Hobby connections use polling and reconciliation
+because Vercel Account Webhooks are available only to Pro and Enterprise teams.
+For a Pro or Enterprise team:
 
-1. In Vercel, navigate to your Project or Team Settings → **Webhooks**.
-2. Create a webhook pointing to:
+1. Create the PAT connection first.
+2. Use the exact callback URL shown for that connection:
    ```text
    https://<your-multica-domain>/api/webhooks/deployments/{workspaceId}/{connectionId}
    ```
-3. Enter the webhook signing secret in the connection form. Multica seals it separately from the PAT and never returns it.
+3. Create the Vercel Account Webhook and copy its one-time secret.
+4. Use **Configure webhook** on the existing Multica connection to save or rotate that secret.
+
+The Account Webhook secret is stored separately from the PAT. See the
+[Vercel webhook documentation](https://vercel.com/docs/webhooks) for plan
+availability and the distinction from Integration Webhooks.
 
 ---
 
