@@ -86,9 +86,35 @@ func newVercelSandboxServer() *vercelSandboxServer {
 		})
 	})
 
-	mux.HandleFunc("/v9/projects", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v10/projects", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+s.validToken {
 			http.Error(w, `{"error":{"message":"Invalid token"}}`, http.StatusUnauthorized)
+			return
+		}
+		if r.Method != http.MethodGet {
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			name, _ := body["name"].(string)
+			newID := "prj_" + name
+			gitRepository, _ := body["gitRepository"].(map[string]any)
+			newProj := map[string]any{
+				"id":        newID,
+				"name":      name,
+				"framework": body["framework"],
+				"link": map[string]any{
+					"type":             gitRepository["type"],
+					"repo":             gitRepository["repo"],
+					"repoId":           "repo_" + name,
+					"productionBranch": "main",
+				},
+			}
+			s.mu.Lock()
+			s.projects[newID] = newProj
+			s.mu.Unlock()
+			json.NewEncoder(w).Encode(newProj)
 			return
 		}
 		s.mu.RLock()
@@ -121,36 +147,6 @@ func newVercelSandboxServer() *vercelSandboxServer {
 			return
 		}
 		json.NewEncoder(w).Encode(proj)
-	})
-
-	mux.HandleFunc("/v10/projects", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer "+s.validToken {
-			http.Error(w, `{"error":{"message":"Invalid token"}}`, http.StatusUnauthorized)
-			return
-		}
-		var body map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		name, _ := body["name"].(string)
-		newID := "prj_" + name
-		gitRepository, _ := body["gitRepository"].(map[string]any)
-		newProj := map[string]any{
-			"id":        newID,
-			"name":      name,
-			"framework": body["framework"],
-			"link": map[string]any{
-				"type":             gitRepository["type"],
-				"repo":             gitRepository["repo"],
-				"repoId":           "repo_" + name,
-				"productionBranch": "main",
-			},
-		}
-		s.mu.Lock()
-		s.projects[newID] = newProj
-		s.mu.Unlock()
-		json.NewEncoder(w).Encode(newProj)
 	})
 
 	mux.HandleFunc("/v13/deployments", func(w http.ResponseWriter, r *http.Request) {
@@ -897,8 +893,10 @@ func TestVercelAcceptanceMatrix_Reconciliation(t *testing.T) {
 	opID := uuid.New()
 
 	targetMetadata, _ := json.Marshal(map[string]string{
-		"team_id":    sandbox.teamID,
-		"repository": "caglar09/multica",
+		"team_id":         sandbox.teamID,
+		"repository":      "caglar09/multica",
+		"repository_type": "github",
+		"repo_id":         "repo_existing_web",
 	})
 
 	_, _ = repo.CreateTarget(ctx, core.CreateTargetInput{

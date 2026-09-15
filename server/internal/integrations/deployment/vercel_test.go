@@ -25,9 +25,15 @@ func TestVercelProviderValidatesTeamAndListsScopedProjects(t *testing.T) {
 		switch r.URL.Path {
 		case "/v2/teams":
 			json.NewEncoder(w).Encode(map[string]any{"teams": []any{map[string]any{"id": "team_123", "name": "Acme", "slug": "acme"}}})
-		case "/v9/projects":
+		case "/v10/projects":
 			projectQuery = r.URL.Query()
-			json.NewEncoder(w).Encode(map[string]any{"projects": []any{map[string]any{"id": "prj_1", "name": "web", "framework": "nextjs", "link": map[string]any{"productionBranch": "main"}}}})
+			json.NewEncoder(w).Encode(map[string]any{
+				"projects": []any{map[string]any{
+					"id": "prj_1", "name": "web", "framework": "nextjs",
+					"link": map[string]any{"repoId": "repo_1", "productionBranch": "main"},
+				}},
+				"pagination": map[string]any{"count": 1, "hasMore": false},
+			})
 		default:
 			http.NotFound(w, r)
 		}
@@ -50,8 +56,46 @@ func TestVercelProviderValidatesTeamAndListsScopedProjects(t *testing.T) {
 	if len(targets) != 1 || targets[0].ExternalID != "prj_1" || targets[0].DefaultBranch != "main" {
 		t.Fatalf("targets = %+v", targets)
 	}
+	var metadata map[string]string
+	if err := json.Unmarshal(targets[0].Metadata, &metadata); err != nil || metadata["repo_id"] != "repo_1" {
+		t.Fatalf("target metadata = %s", targets[0].Metadata)
+	}
 	if projectQuery.Get("teamId") != "team_123" {
 		t.Fatalf("teamId query = %q", projectQuery.Get("teamId"))
+	}
+}
+
+func TestVercelProviderUsesV10ProjectPagination(t *testing.T) {
+	var queries []url.Values
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/user":
+			json.NewEncoder(w).Encode(map[string]any{"user": map[string]any{"id": "user_1", "username": "owner"}})
+		case "/v10/projects":
+			queries = append(queries, r.URL.Query())
+			if len(queries) == 1 {
+				json.NewEncoder(w).Encode(map[string]any{
+					"projects":   []any{map[string]any{"id": "prj_1", "name": "one"}},
+					"pagination": map[string]any{"count": 1, "next": 123, "hasMore": true},
+				})
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{
+				"projects":   []any{map[string]any{"id": "prj_2", "name": "two"}},
+				"pagination": map[string]any{"count": 1, "hasMore": false},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	targets, err := NewVercelProvider(server.URL).ListTargets(context.Background(), core.ProviderConnection{}, core.ConnectionCredentials{RawSecret: []byte("test-token")})
+	if err != nil {
+		t.Fatalf("ListTargets: %v", err)
+	}
+	if len(targets) != 2 || len(queries) != 2 || queries[1].Get("from") != "123" {
+		t.Fatalf("targets=%+v queries=%v", targets, queries)
 	}
 }
 
