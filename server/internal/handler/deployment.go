@@ -687,6 +687,9 @@ func (h *Handler) ListDeploymentProviderTargets(w http.ResponseWriter, r *http.R
 			httpStatus = providerErr.StatusCode
 			safeMessage = deployment.RedactEvidenceText(providerErr.Message)
 		}
+		if safeMessage == "" {
+			safeMessage = deployment.RedactEvidenceText(err.Error())
+		}
 		slog.ErrorContext(r.Context(), "deployment provider target discovery failed",
 			"provider", c.Provider,
 			"operation", "list_targets",
