@@ -183,3 +183,17 @@ export function useCreateDeploymentConnection() {
     },
   });
 }
+
+export function useSetDeploymentWebhookSecret() {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+
+  return useMutation({
+    mutationFn: ({ connectionId, webhookSecret }: { connectionId: string; webhookSecret: string }) =>
+      api.setDeploymentWebhookSecret(wsId, connectionId, webhookSecret),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: deploymentKeys.connections(wsId) });
+      qc.invalidateQueries({ queryKey: deploymentKeys.targets(wsId) });
+    },
+  });
+}

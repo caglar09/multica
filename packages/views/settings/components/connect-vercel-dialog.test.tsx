@@ -42,7 +42,6 @@ describe("ConnectVercelDialog", () => {
 
     expect(screen.getByTestId("vercel-name-error")).toBeInTheDocument();
     expect(screen.getByTestId("vercel-token-error")).toBeInTheDocument();
-    expect(screen.getByTestId("vercel-webhook-secret-error")).toBeInTheDocument();
     expect(mocks.create).not.toHaveBeenCalled();
   });
 
@@ -52,7 +51,6 @@ describe("ConnectVercelDialog", () => {
 
     await user.type(screen.getByTestId("vercel-connection-name"), "Production");
     await user.type(screen.getByTestId("vercel-pat"), "vercel_pat_test_secret");
-    await user.type(screen.getByTestId("vercel-webhook-secret"), "vercel_webhook_test_secret");
     await user.type(screen.getByTestId("vercel-team-id"), "team-1");
     await user.type(screen.getByTestId("vercel-team-slug"), "multica");
     await user.click(screen.getByTestId("vercel-connect-submit"));
@@ -61,7 +59,6 @@ describe("ConnectVercelDialog", () => {
       provider: "vercel",
       name: "Production",
       token: "vercel_pat_test_secret",
-      webhook_secret: "vercel_webhook_test_secret",
       config: { team_id: "team-1", team_slug: "multica" },
     }));
     expect(mocks.success).toHaveBeenCalledWith("Vercel connected successfully");
@@ -78,7 +75,6 @@ describe("ConnectVercelDialog", () => {
 
     await user.type(screen.getByTestId("vercel-connection-name"), "Production");
     await user.type(screen.getByTestId("vercel-pat"), token);
-    await user.type(screen.getByTestId("vercel-webhook-secret"), "vercel_webhook_error_secret");
     await user.click(screen.getByTestId("vercel-connect-submit"));
 
     const error = await screen.findByTestId("connect-vercel-error");
@@ -101,7 +97,6 @@ describe("ConnectVercelDialog", () => {
 
     await user.type(screen.getByTestId("vercel-connection-name"), "Production");
     await user.type(screen.getByTestId("vercel-pat"), token);
-    await user.type(screen.getByTestId("vercel-webhook-secret"), "vercel_webhook_regression_secret");
     await user.click(screen.getByTestId("vercel-connect-submit"));
 
     await waitFor(() => expect(screen.queryByDisplayValue(token)).not.toBeInTheDocument());

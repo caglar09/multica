@@ -11,7 +11,7 @@ Multica provides a provider-neutral deployment control plane enabling engineerin
 
 This guide details the setup instructions for:
 - **Multica Cloud (SaaS):** Multi-tenant OAuth 2.0 Integration App configuration.
-- **Self-Hosted Multica:** Personal Access Token (PAT) and webhook configuration.
+- **Self-Hosted Multica:** Personal Access Token (PAT), with optional Vercel Account Webhooks.
 
 ---
 
@@ -91,21 +91,34 @@ Self-hosted Multica instances operate in private or single-tenant environments a
 4. Input the configuration:
    - **Connection Name:** e.g., `Engineering Production Vercel`
    - **Personal Access Token:** Paste `vercel_tok_...`
-   - **Webhook Signing Secret:** Paste the secret configured for the Vercel webhook
    - **Team ID / Slug (Optional):** Enter your team ID (e.g. `team_xxxx`) if deploying on behalf of a Vercel Team.
 5. Click **Verify & Connect**.
    - Multica performs a real-time pre-flight handshake with Vercel's `/v2/user` and `/v2/teams` endpoints.
    - If valid, the token is encrypted at rest using the local `SecretBox` master key and stored. Plaintext tokens are zeroed from memory immediately.
 
-### 3.3 Configuring Webhooks for Self-Hosted Deployments
+### 3.3 Webhook plan and onboarding
 
-To receive real-time build updates without relying entirely on polling reconciliation:
+Webhook ingestion is optional. Polling and reconciliation remain the normal
+fallback and do not require a webhook secret.
 
-1. In your Vercel Project (or Team Settings), open **Settings → Webhooks**.
-2. Click **Create Webhook**.
-3. **Endpoint URL:** `https://<your-multica-domain>/api/webhooks/deployments/{workspaceId}/{connectionId}`
-4. **Events:** Check `Deployment Created`, `Deployment Building`, `Deployment Ready`, `Deployment Error`, and `Deployment Canceled`.
-5. Use the connection form's **Webhook Signing Secret** field. Multica seals it separately from the PAT and never returns it.
+| Vercel plan / connection | Supported setup |
+| --- | --- |
+| Hobby | PAT + polling/reconciliation. Account Webhooks cannot be created and no account-webhook signing secret is available. |
+| Pro or Enterprise team | PAT + optional Vercel Account Webhook + polling/reconciliation. |
+| Vercel Integration / Cloud Integration webhook | Separate integration webhook flow verified with the Integration Secret / Client Secret; never use a PAT or Account Webhook secret. |
+
+For a Pro or Enterprise team:
+
+1. First create the PAT connection in Multica.
+2. Copy the canonical callback URL shown on the connection:
+   `https://<your-multica-domain>/api/webhooks/deployments/{workspaceId}/{connectionId}`
+3. In Vercel, create the Account Webhook for the team and copy the secret when it is shown once.
+4. In Multica, choose **Configure webhook** for the existing connection and save the secret. Rotation replaces the old secret.
+
+The callback URL and secret are separate values. Multica stores the dedicated
+webhook secret independently from the PAT or OAuth token, and never uses a PAT
+to verify webhook signatures. See Vercel's [webhook plan availability and
+secret handling](https://vercel.com/docs/webhooks).
 
 ---
 

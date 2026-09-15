@@ -99,6 +99,8 @@ export const DeploymentProviderConnectionSchema = z.object({
   enabled: z.boolean(),
   has_credentials: z.boolean().optional(),
   webhook_url: z.string().optional(),
+  webhook_configured: z.boolean().optional(),
+  webhook_status: z.enum(["configured", "polling_only", "unsupported"]).optional(),
   capabilities: z.object({
     trigger: z.boolean().optional(),
     status: z.boolean().optional(),

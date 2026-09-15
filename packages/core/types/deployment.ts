@@ -48,6 +48,8 @@ export interface DeploymentProviderConnection {
   enabled: boolean;
   has_credentials?: boolean;
   webhook_url?: string;
+  webhook_configured?: boolean;
+  webhook_status?: "configured" | "polling_only" | "unsupported";
   capabilities?: CapabilitySet;
   created_at: string;
   updated_at: string;
@@ -64,7 +66,7 @@ export interface CreateDeploymentConnectionInput {
   provider: "vercel";
   name: string;
   token: string;
-  webhook_secret: string;
+  webhook_secret?: string;
   config?: Pick<VercelTargetConfig, "team_id" | "team_slug">;
 }
 

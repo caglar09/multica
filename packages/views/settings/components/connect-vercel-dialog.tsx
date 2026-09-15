@@ -31,20 +31,18 @@ export function ConnectVercelDialog({
   const mutation = useCreateDeploymentConnection();
   const [name, setName] = useState("");
   const [token, setToken] = useState("");
-  const [webhookSecret, setWebhookSecret] = useState("");
   const [teamId, setTeamId] = useState("");
   const [teamSlug, setTeamSlug] = useState("");
-  const [validation, setValidation] = useState({ name: false, token: false, webhookSecret: false });
+  const [validation, setValidation] = useState({ name: false, token: false });
   const [error, setError] = useState(false);
 
   useEffect(() => {
     if (!open) {
       setName("");
       setToken("");
-      setWebhookSecret("");
       setTeamId("");
       setTeamSlug("");
-      setValidation({ name: false, token: false, webhookSecret: false });
+      setValidation({ name: false, token: false });
       setError(false);
     }
   }, [open]);
@@ -56,10 +54,9 @@ export function ConnectVercelDialog({
     const nextValidation = {
       name: !name.trim(),
       token: !token.trim(),
-      webhookSecret: !webhookSecret.trim(),
     };
     setValidation(nextValidation);
-    if (nextValidation.name || nextValidation.token || nextValidation.webhookSecret) return;
+    if (nextValidation.name || nextValidation.token) return;
 
     setError(false);
     const config = {
@@ -72,7 +69,6 @@ export function ConnectVercelDialog({
         provider: "vercel",
         name: name.trim(),
         token: token.trim(),
-        webhook_secret: webhookSecret.trim(),
         ...(Object.keys(config).length > 0 ? { config } : {}),
       });
       toast.success(t(($) => $.deployment_providers.vercel_connect_success));
@@ -133,31 +129,6 @@ export function ConnectVercelDialog({
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="vercel-webhook-secret">
-              {t(($) => $.deployment_providers.vercel_webhook_secret_label)}
-            </Label>
-            <Input
-              id="vercel-webhook-secret"
-              data-testid="vercel-webhook-secret"
-              type="password"
-              value={webhookSecret}
-              onChange={(event) => {
-                setWebhookSecret(event.target.value);
-                setValidation((current) => ({ ...current, webhookSecret: false }));
-              }}
-              aria-invalid={validation.webhookSecret}
-              disabled={mutation.isPending}
-              autoComplete="new-password"
-              spellCheck={false}
-            />
-            {validation.webhookSecret ? (
-              <p className="text-xs text-destructive" data-testid="vercel-webhook-secret-error">
-                {t(($) => $.deployment_providers.vercel_required_field)}
-              </p>
-            ) : null}
-          </div>
-
-          <div className="flex flex-col gap-1.5">
             <Label htmlFor="vercel-pat">
               {t(($) => $.deployment_providers.vercel_pat_label)}
             </Label>
@@ -210,6 +181,10 @@ export function ConnectVercelDialog({
               />
             </div>
           </div>
+
+          <p className="text-xs text-muted-foreground">
+            {t(($) => $.deployment_providers.webhook_setup_description)}
+          </p>
 
           {error ? (
             <Alert variant="destructive" data-testid="connect-vercel-error">

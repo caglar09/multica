@@ -1387,9 +1387,10 @@ This section is the authoritative completion backlog for the implementation alre
 1. Replace the Settings “Connect” toast with a working Vercel connection dialog and core API mutation.
 2. Implement the documented Cloud OAuth flow or mark it unsupported and remove its setup instructions until it exists. It must include state/PKCE, callback validation, encrypted refresh-token lifecycle, revocation, and workspace ownership.
 3. Keep the self-host PAT flow working independently of Cloud OAuth.
-4. Define and implement a dedicated sealed webhook secret per connection (or a documented managed-cloud equivalent); it must not share the access-token payload.
-5. Generate the canonical webhook URL as `/api/webhooks/deployments/{workspaceId}/{connectionId}` and update all setup material to use it. Reject/reconcile webhooks only through that canonical contract.
-6. Prove valid, invalid, duplicate, delayed, out-of-order, unknown-operation, and wrong-scope webhooks against the real handler path.
+4. Define and implement a dedicated sealed webhook secret per connection (or a documented managed-cloud equivalent); it must not share the access-token payload. Creating a PAT or OAuth connection must not require that secret; configure or rotate it through a separate owner/admin action after connection creation.
+5. Generate the canonical webhook URL as `/api/webhooks/deployments/{workspaceId}/{connectionId}` and update all setup material to use it. Vercel Account Webhooks are optional and available only to Pro and Enterprise teams; Hobby connections use polling/reconciliation. Reject/reconcile webhooks only through this canonical contract.
+6. Keep provider-level webhook capability separate from connection-level webhook configuration. A connection without a secret must fail closed at the webhook endpoint and continue through generic `GetOperation` reconciliation. Vercel Integration/Cloud Integration webhooks use the Integration Secret or Client Secret, never a PAT or Account Webhook secret.
+7. Prove valid, invalid, duplicate, delayed, out-of-order, unknown-operation, and wrong-scope webhooks against the real handler path.
 
 ### P1 — close target and recipe gaps
 

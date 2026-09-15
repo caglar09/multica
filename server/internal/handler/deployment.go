@@ -21,17 +21,19 @@ import (
 // These response types are intentionally separate from the persistence models.
 // In particular, SecretRef is ciphertext custody metadata, not an API field.
 type deploymentConnectionResponse struct {
-	ID             string                   `json:"id"`
-	WorkspaceID    string                   `json:"workspace_id"`
-	Provider       string                   `json:"provider"`
-	Name           string                   `json:"name"`
-	Enabled        bool                     `json:"enabled"`
-	HasCredentials bool                     `json:"has_credentials"`
-	Capabilities   deployment.CapabilitySet `json:"capabilities,omitempty"`
-	Config         json.RawMessage          `json:"config"`
-	WebhookURL     string                   `json:"webhook_url"`
-	CreatedAt      string                   `json:"created_at"`
-	UpdatedAt      string                   `json:"updated_at"`
+	ID                string                   `json:"id"`
+	WorkspaceID       string                   `json:"workspace_id"`
+	Provider          string                   `json:"provider"`
+	Name              string                   `json:"name"`
+	Enabled           bool                     `json:"enabled"`
+	HasCredentials    bool                     `json:"has_credentials"`
+	Capabilities      deployment.CapabilitySet `json:"capabilities,omitempty"`
+	Config            json.RawMessage          `json:"config"`
+	WebhookURL        string                   `json:"webhook_url"`
+	WebhookConfigured bool                     `json:"webhook_configured"`
+	WebhookStatus     string                   `json:"webhook_status"`
+	CreatedAt         string                   `json:"created_at"`
+	UpdatedAt         string                   `json:"updated_at"`
 }
 
 type deploymentTargetResponse struct {
@@ -190,11 +192,19 @@ func mustJSON(v any) json.RawMessage {
 }
 
 func (h *Handler) deploymentConnectionResponse(c deployment.ProviderConnection) deploymentConnectionResponse {
+	webhookConfigured := c.WebhookSecretRef != nil && strings.TrimSpace(*c.WebhookSecretRef) != ""
+	webhookStatus := "polling_only"
+	if p, err := h.deploymentRegistry().Get(c.Provider); err == nil && !p.Capabilities().Webhook {
+		webhookStatus = "unsupported"
+	} else if webhookConfigured {
+		webhookStatus = "configured"
+	}
 	result := deploymentConnectionResponse{
 		ID: c.ID.String(), WorkspaceID: c.WorkspaceID.String(), Provider: c.Provider, Name: c.Name,
 		Enabled: c.Enabled, HasCredentials: c.SecretRef != nil, Config: deploymentConfig(c.Config),
-		WebhookURL: strings.TrimRight(h.cfg.PublicURL, "/") + "/api/webhooks/deployments/" + c.WorkspaceID.String() + "/" + c.ID.String(),
-		CreatedAt:  c.CreatedAt.UTC().Format("2006-01-02T15:04:05.999999Z07:00"), UpdatedAt: c.UpdatedAt.UTC().Format("2006-01-02T15:04:05.999999Z07:00"),
+		WebhookURL:        strings.TrimRight(h.cfg.PublicURL, "/") + "/api/webhooks/deployments/" + c.WorkspaceID.String() + "/" + c.ID.String(),
+		WebhookConfigured: webhookConfigured, WebhookStatus: webhookStatus,
+		CreatedAt: c.CreatedAt.UTC().Format("2006-01-02T15:04:05.999999Z07:00"), UpdatedAt: c.UpdatedAt.UTC().Format("2006-01-02T15:04:05.999999Z07:00"),
 	}
 	if strings.TrimSpace(h.cfg.PublicURL) == "" {
 		result.WebhookURL = "/api/webhooks/deployments/" + c.WorkspaceID.String() + "/" + c.ID.String()
@@ -525,10 +535,6 @@ func (h *Handler) CreateDeploymentConnection(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	webhookSecret, hasWebhookSecret := deploymentWebhookSecretInput(req)
-	if p.Capabilities().Webhook && !hasWebhookSecret {
-		writeError(w, http.StatusBadRequest, "webhook secret is required")
-		return
-	}
 	if hasWebhookSecret && bytes.Equal(secret, webhookSecret) {
 		writeError(w, http.StatusBadRequest, "webhook secret must differ from provider credentials")
 		return

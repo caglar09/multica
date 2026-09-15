@@ -17,6 +17,89 @@ import (
 	"github.com/multica-ai/multica/server/internal/util/secretbox"
 )
 
+func TestDeploymentConnectionAllowsPollingOnlyWithoutWebhookSecret(t *testing.T) {
+	h, _, _, mockDB := setupDeploymentTestHandler()
+	key := bytes.Repeat([]byte("k"), secretbox.KeySize)
+	keyRing, err := secretbox.NewKeyRing(1, map[uint8][]byte{1: key}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.DeploymentKeyRing = keyRing
+	workspaceID := uuid.NewString()
+	req := httptest.NewRequest(http.MethodPost, "/api/workspaces/"+workspaceID+"/deployments/connections", bytes.NewBufferString(`{"provider":"fake","name":"Polling only","token":"pat-only"}`))
+	req = withChiURLParams(req, map[string]string{"workspaceId": workspaceID})
+	req = withMemberAuth(req, workspaceID, "owner", mockDB)
+	rec := httptest.NewRecorder()
+	h.CreateDeploymentConnection(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var response struct {
+		WebhookConfigured bool   `json:"webhook_configured"`
+		WebhookStatus     string `json:"webhook_status"`
+		WebhookURL        string `json:"webhook_url"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.WebhookConfigured || response.WebhookStatus != "polling_only" {
+		t.Fatalf("unexpected webhook state: %+v", response)
+	}
+	if !strings.HasPrefix(response.WebhookURL, "/api/webhooks/deployments/") {
+		t.Fatalf("unexpected webhook URL: %q", response.WebhookURL)
+	}
+}
+
+func TestDeploymentWebhookSecretUpdateIsAdminOnlyAndRotates(t *testing.T) {
+	h, repo, _, mockDB := setupDeploymentTestHandler()
+	key := bytes.Repeat([]byte("r"), secretbox.KeySize)
+	keyRing, err := secretbox.NewKeyRing(1, map[uint8][]byte{1: key}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.DeploymentKeyRing = keyRing
+	workspaceID := uuid.New()
+	sealed, err := keyRing.Seal([]byte("pat-for-rotation"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	patRef := base64.StdEncoding.EncodeToString(sealed)
+	connection, err := repo.CreateProviderConnection(context.Background(), deployment.CreateProviderConnectionInput{
+		ID: uuid.New(), WorkspaceID: workspaceID, Provider: "fake", Name: "Rotation", SecretRef: &patRef, Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setSecret := func(role, value string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, "/api/workspaces/"+workspaceID.String()+"/deployment-providers/connections/"+connection.ID.String()+"/webhook-secret", bytes.NewBufferString(`{"webhook_secret":"`+value+`"}`))
+		req = withChiURLParams(req, map[string]string{"id": workspaceID.String(), "connectionId": connection.ID.String()})
+		req = withMemberAuth(req, workspaceID.String(), role, mockDB)
+		rec := httptest.NewRecorder()
+		h.SetDeploymentWebhookSecret(rec, req)
+		return rec
+	}
+	if rec := setSecret("member", "webhook-one"); rec.Code != http.StatusForbidden {
+		t.Fatalf("member status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	first := setSecret("owner", "webhook-one")
+	if first.Code != http.StatusOK || strings.Contains(first.Body.String(), "webhook-one") {
+		t.Fatalf("first rotation status=%d body=%s", first.Code, first.Body.String())
+	}
+	stored, err := repo.GetProviderConnection(context.Background(), workspaceID.String(), connection.ID.String())
+	if err != nil || stored.WebhookSecretRef == nil {
+		t.Fatalf("first secret was not stored: %v %+v", err, stored)
+	}
+	oldRef := *stored.WebhookSecretRef
+	second := setSecret("admin", "webhook-two")
+	if second.Code != http.StatusOK || strings.Contains(second.Body.String(), "webhook-two") {
+		t.Fatalf("second rotation status=%d body=%s", second.Code, second.Body.String())
+	}
+	rotated, err := repo.GetProviderConnection(context.Background(), workspaceID.String(), connection.ID.String())
+	if err != nil || rotated.WebhookSecretRef == nil || *rotated.WebhookSecretRef == oldRef {
+		t.Fatalf("rotation did not replace the sealed secret: %v %+v", err, rotated)
+	}
+}
+
 // TestHandlerSecurity_ZeroCredentialExposureInResponses verifies that HTTP responses
 // for connections, targets, and operations never expose raw secret tokens or sensitive keys.
 func TestHandlerSecurity_ZeroCredentialExposureInResponses(t *testing.T) {

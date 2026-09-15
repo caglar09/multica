@@ -3680,6 +3680,29 @@ export class ApiClient {
     );
   }
 
+  async setDeploymentWebhookSecret(
+    wsId: string,
+    connectionId: string,
+    webhookSecret: string,
+  ): Promise<DeploymentProviderConnection> {
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${wsId}/deployment-providers/connections/${connectionId}/webhook-secret`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ webhook_secret: webhookSecret }),
+      },
+    );
+    return parseWithFallback(
+      raw,
+      DeploymentProviderConnectionSchema,
+      EMPTY_DEPLOYMENT_PROVIDER_CONNECTION,
+      {
+        endpoint:
+          "PUT /api/workspaces/{workspaceID}/deployment-providers/connections/{connectionID}/webhook-secret",
+      },
+    );
+  }
+
   async listDiscoveredVercelProjects(
     wsId: string,
     connectionId: string,

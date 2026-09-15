@@ -10,6 +10,7 @@ import type {
 
 const mockDisconnectMutateAsync = vi.fn();
 const mockCreateMutateAsync = vi.fn();
+const mockWebhookMutateAsync = vi.fn();
 const mockState = {
   role: "admin",
   connections: [] as DeploymentProviderConnection[],
@@ -59,6 +60,10 @@ vi.mock("@multica/core/deployments/mutations", () => ({
     mutateAsync: mockDisconnectMutateAsync,
     isPending: false,
   }),
+  useSetDeploymentWebhookSecret: () => ({
+    mutateAsync: mockWebhookMutateAsync,
+    isPending: false,
+  }),
 }));
 
 describe("DeploymentProvidersTab", () => {
@@ -73,6 +78,8 @@ describe("DeploymentProvidersTab", () => {
       account_name: "Multica Platform",
     },
     webhook_url: "/api/webhooks/deployments/ws_1/conn_vercel_prod",
+    webhook_configured: false,
+    webhook_status: "polling_only",
     created_at: "2026-09-10T00:00:00Z",
     updated_at: "2026-09-10T00:00:00Z",
   };
@@ -96,6 +103,7 @@ describe("DeploymentProvidersTab", () => {
     mockState.targets = [];
     mockDisconnectMutateAsync.mockReset().mockResolvedValue({ success: true });
     mockCreateMutateAsync.mockReset();
+    mockWebhookMutateAsync.mockReset().mockResolvedValue({});
   });
 
   it("renders empty state placeholder when no provider is connected", () => {
@@ -133,6 +141,8 @@ describe("DeploymentProvidersTab", () => {
     expect(screen.getByTestId("connection-webhook-url-conn_vercel_prod")).toHaveTextContent(
       "/api/webhooks/deployments/ws_1/conn_vercel_prod",
     );
+    expect(screen.getByTestId("connection-card-conn_vercel_prod")).toHaveTextContent("Polling only");
+    expect(screen.getByTestId("configure-webhook-button-conn_vercel_prod")).toHaveTextContent("Configure webhook");
   });
 
   it("opens disconnect confirmation dialog and invokes mutation on confirmation", async () => {
@@ -170,6 +180,21 @@ describe("DeploymentProvidersTab", () => {
         "conn_vercel_prod",
       );
     });
+  });
+
+  it("configures a webhook secret separately from connection creation", async () => {
+    const user = userEvent.setup();
+    mockState.connections = [sampleConnection];
+    renderWithI18n(<DeploymentProvidersTab />);
+
+    await user.click(screen.getByTestId("configure-webhook-button-conn_vercel_prod"));
+    await user.type(screen.getByTestId("vercel-webhook-secret"), "webhook-secret");
+    await user.click(screen.getByTestId("vercel-webhook-save"));
+
+    await waitFor(() => expect(mockWebhookMutateAsync).toHaveBeenCalledWith({
+      connectionId: "conn_vercel_prod",
+      webhookSecret: "webhook-secret",
+    }));
   });
 
   it("hides management actions for regular members without admin or owner role", () => {

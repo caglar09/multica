@@ -157,3 +157,41 @@ func TestDeploymentWebhookCanonicalRouteAndSecretCustody(t *testing.T) {
 		}
 	}
 }
+
+func TestDeploymentWebhookWithoutSecretFailsClosedForPollingOnlyConnection(t *testing.T) {
+	h, repo, _, _ := setupDeploymentTestHandler()
+	registry := providers.NewRegistry()
+	if err := registry.Register(providers.NewVercelProvider("")); err != nil {
+		t.Fatal(err)
+	}
+	h.DeploymentProviders = registry
+	key := bytes.Repeat([]byte{9}, secretbox.KeySize)
+	keyRing, err := secretbox.NewKeyRing(1, map[uint8][]byte{1: key}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.DeploymentKeyRing = keyRing
+	workspaceID := uuid.New()
+	sealed, err := keyRing.Seal([]byte("pat-only"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := base64.StdEncoding.EncodeToString(sealed)
+	connection, err := repo.CreateProviderConnection(context.Background(), deployment.CreateProviderConnectionInput{
+		ID: uuid.New(), WorkspaceID: workspaceID, Provider: "vercel", Name: "Polling only", SecretRef: &ref, Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/webhooks/deployments/" + workspaceID.String() + "/" + connection.ID.String()
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString(`{"type":"deployment.ready"}`))
+	req = withChiURLParams(req, map[string]string{"workspaceId": workspaceID.String(), "connectionId": connection.ID.String()})
+	rec := httptest.NewRecorder()
+	h.HandleDeploymentWebhook(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "pat-only") || !strings.Contains(rec.Body.String(), "not configured") {
+		t.Fatalf("unsafe or unclear response: %s", rec.Body.String())
+	}
+}
