@@ -2094,6 +2094,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(handler.RequireHumanActor).Post("/autonomous/actions/{actionId}/retry", h.RetryProjectAutonomousAction)
 					r.With(handler.RequireHumanActor).Post("/autonomous/escalations/{escalationId}/resolve", h.ResolveProjectAutonomousEscalation)
 					r.Get("/resources", h.ListProjectResources)
+					r.Get("/deployment-source-revision", h.GetProjectDeploymentSourceRevision)
 					r.Post("/resources", h.CreateProjectResource)
 					r.Put("/resources/{resourceId}", h.UpdateProjectResource)
 					r.Delete("/resources/{resourceId}", h.DeleteProjectResource)

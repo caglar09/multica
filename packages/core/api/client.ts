@@ -235,6 +235,7 @@ import type {
   CreateDeploymentConnectionInput,
   DeploymentTarget,
   DeploymentOperation,
+  DeploymentSourceRevision,
   DiscoveredVercelProject,
   CreateDeploymentTargetInput,
   TriggerDeploymentInput,
@@ -3792,6 +3793,12 @@ export class ApiClient {
     projectId: string,
   ): Promise<ListProjectResourcesResponse> {
     return this.fetch(`/api/projects/${projectId}/resources`);
+  }
+
+  async getDeploymentSourceRevision(
+    projectId: string,
+  ): Promise<DeploymentSourceRevision> {
+    return this.fetch(`/api/projects/${projectId}/deployment-source-revision`);
   }
 
   async createProjectResource(

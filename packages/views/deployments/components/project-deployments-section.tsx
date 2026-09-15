@@ -36,6 +36,7 @@ import {
   deploymentTargetsOptions,
   deploymentConnectionsOptions,
   discoveredVercelProjectsOptions,
+  deploymentSourceRevisionOptions,
 } from "@multica/core/deployments/queries";
 import { projectResourcesOptions } from "@multica/core/projects";
 import { useT } from "../../i18n";
@@ -51,6 +52,7 @@ export interface ProjectDeploymentsSectionProps {
   operations?: DeploymentOperation[];
   connections?: DeploymentProviderConnection[];
   discoveredProjects?: DiscoveredVercelProject[];
+  repository?: string;
   repositoryMetadata?: RepositoryMetadata;
   currentCommitSha?: string;
   currentGitRef?: string;
@@ -64,6 +66,7 @@ export function ProjectDeploymentsSection({
   operations: propOperations,
   connections: propConnections,
   discoveredProjects: propDiscoveredProjects,
+  repository: propRepository,
   repositoryMetadata,
   currentCommitSha,
   currentGitRef,
@@ -89,10 +92,20 @@ export function ProjectDeploymentsSection({
   const githubRef = githubResource?.resource_ref as
     | GithubRepoResourceRef
     | undefined;
-  const repository = githubRef?.url;
-  const defaultBranch = githubRef?.ref ?? githubRef?.default_branch_hint;
+  const sourceRevisionQuery = useQuery({
+    ...deploymentSourceRevisionOptions(wsId, projectId),
+    enabled: !!wsId && !!projectId && (!currentCommitSha || !currentGitRef),
+  });
+  const sourceRevision = sourceRevisionQuery.data;
+  const repository = propRepository ?? githubRef?.url ?? sourceRevision?.repository;
+  const defaultBranch =
+    githubRef?.ref ?? githubRef?.default_branch_hint ?? sourceRevision?.git_ref;
+  const sourceCommitSha = currentCommitSha ?? sourceRevision?.commit_sha;
+  const sourceGitRef = currentGitRef ?? sourceRevision?.git_ref;
+  const sourceCommitMessage =
+    currentCommitMessage ?? sourceRevision?.commit_message;
   const sourceRevisionAvailable = Boolean(
-    currentCommitSha?.trim() && currentGitRef?.trim(),
+    sourceCommitSha?.trim() && sourceGitRef?.trim() && repository?.trim(),
   );
 
   const queriedConnections = useQuery({
@@ -140,16 +153,16 @@ export function ProjectDeploymentsSection({
     propDiscoveredProjects ?? queriedDiscoveredProjects.data ?? [];
 
   const handleTriggerDeploy = (target: DeploymentTarget) => {
-    if (!sourceRevisionAvailable || !currentCommitSha || !currentGitRef) return;
+    if (!sourceRevisionAvailable || !sourceCommitSha || !sourceGitRef) return;
     if (target.environment === "production") {
       setConfirmTarget(target);
     } else {
       triggerDeployMutation.mutate({
         target_id: target.id,
         repository: repository || target.config?.repository,
-        commit_sha: currentCommitSha,
-        git_ref: currentGitRef,
-        commit_message: currentCommitMessage,
+        commit_sha: sourceCommitSha,
+        git_ref: sourceGitRef,
+        commit_message: sourceCommitMessage,
         environment: target.environment,
       });
     }
@@ -157,13 +170,13 @@ export function ProjectDeploymentsSection({
 
   const handleConfirmProductionDeploy = async (approvalReference: string) => {
     if (!confirmTarget) return;
-    if (!sourceRevisionAvailable || !currentCommitSha || !currentGitRef) return;
+    if (!sourceRevisionAvailable || !sourceCommitSha || !sourceGitRef) return;
     await triggerDeployMutation.mutateAsync({
       target_id: confirmTarget.id,
       repository: repository || confirmTarget.config?.repository,
-      commit_sha: currentCommitSha,
-      git_ref: currentGitRef,
-      commit_message: currentCommitMessage,
+      commit_sha: sourceCommitSha,
+      git_ref: sourceGitRef,
+      commit_message: sourceCommitMessage,
       environment: "production",
       approval_reference: approvalReference,
     });
@@ -412,9 +425,9 @@ export function ProjectDeploymentsSection({
           targetName={confirmTarget.name}
           providerName={t(($) => $.deployments.default_provider_name)}
           teamSlug={confirmTarget.config?.team_slug}
-          commitSha={currentCommitSha ?? ""}
-          gitRef={currentGitRef}
-          commitMessage={currentCommitMessage}
+          commitSha={sourceCommitSha ?? ""}
+          gitRef={sourceGitRef}
+          commitMessage={sourceCommitMessage}
           environment="production"
           onConfirm={handleConfirmProductionDeploy}
         />
