@@ -380,7 +380,7 @@ func (p *VercelProvider) CreateTarget(ctx context.Context, conn core.ProviderCon
 	if isSupportedVercelFramework(config.Framework) {
 		body["framework"] = config.Framework
 	}
-	if config.RootDirectory != "" {
+	if config.RootDirectory != "" && config.RootDirectory != "." && config.RootDirectory != "./" {
 		body["rootDirectory"] = config.RootDirectory
 	}
 	if config.BuildCommand != "" {
