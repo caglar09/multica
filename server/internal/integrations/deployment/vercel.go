@@ -239,10 +239,10 @@ func (p *VercelProvider) ListTargets(ctx context.Context, conn core.ProviderConn
 			if query != "" {
 				query += "&"
 			}
-			query += fmt.Sprintf("until=%d", cursor)
+			query += fmt.Sprintf("from=%d", cursor)
 		}
 		var page vercelProjectPage
-		if err := p.doJSON(ctx, "list_targets", http.MethodGet, "/v9/projects", parsed.Token, query, nil, &page); err != nil {
+		if err := p.doJSON(ctx, "list_targets", http.MethodGet, "/v10/projects", parsed.Token, query, nil, &page); err != nil {
 			return nil, err
 		}
 		for _, project := range page.Projects {

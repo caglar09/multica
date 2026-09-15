@@ -26,6 +26,15 @@ func (p *failingProviderTargetCreator) CreateTarget(context.Context, deployment.
 	return deployment.RemoteTarget{}, p.err
 }
 
+type failingProviderTargetLister struct {
+	*providers.FakeProvider
+	err error
+}
+
+func (p *failingProviderTargetLister) ListTargets(context.Context, deployment.ProviderConnection, deployment.ConnectionCredentials) ([]deployment.RemoteTarget, error) {
+	return nil, p.err
+}
+
 type failingTargetRepository struct {
 	*deployment.MemoryRepository
 	err error
@@ -197,6 +206,47 @@ func TestDeploymentProviderTargetCreateExposesSafeProviderErrorAndStructuredLog(
 	}
 	logOutput := logs.String()
 	for _, field := range []string{"provider=fake", "operation=create_target", "http_status=403", "provider_error_message"} {
+		if !strings.Contains(logOutput, field) {
+			t.Fatalf("structured log missing %q: %s", field, logOutput)
+		}
+	}
+	if strings.Contains(logOutput, "vercel-secret") {
+		t.Fatalf("provider secret leaked into structured log: %s", logOutput)
+	}
+}
+
+func TestDeploymentProviderTargetDiscoveryExposesSafeProviderErrorAndStructuredLog(t *testing.T) {
+	h, _, _, mockDB, workspaceID, connection := newTargetFlowFixture(t)
+	provider := &failingProviderTargetLister{
+		FakeProvider: providers.NewFakeProvider(),
+		err: &deployment.ProviderAPIError{
+			StatusCode: http.StatusForbidden,
+			Message:    "project access denied: token=vercel-secret",
+		},
+	}
+	registry := providers.NewRegistry()
+	if err := registry.Register(provider); err != nil {
+		t.Fatal(err)
+	}
+	h.DeploymentProviders = registry
+
+	var logs strings.Builder
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+
+	req := targetRequest(t, http.MethodGet, "/api/workspaces/"+workspaceID.String()+"/deployment-providers/connections/"+connection.ID.String()+"/targets", nil, workspaceID, "member", mockDB)
+	req = withChiURLParams(req, map[string]string{"id": workspaceID.String(), "connectionId": connection.ID.String()})
+	rec := httptest.NewRecorder()
+	h.ListDeploymentProviderTargets(rec, req)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("provider discovery status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "project access denied") || strings.Contains(rec.Body.String(), "vercel-secret") {
+		t.Fatalf("unsafe provider response: %s", rec.Body.String())
+	}
+	logOutput := logs.String()
+	for _, field := range []string{"provider=fake", "operation=list_targets", "http_status=403", "provider_error_message"} {
 		if !strings.Contains(logOutput, field) {
 			t.Fatalf("structured log missing %q: %s", field, logOutput)
 		}

@@ -680,6 +680,23 @@ func (h *Handler) ListDeploymentProviderTargets(w http.ResponseWriter, r *http.R
 	defer deployment.ScrubBytes(creds.RawSecret)
 	targets, err := p.ListTargets(r.Context(), c, creds)
 	if err != nil {
+		httpStatus := 0
+		safeMessage := ""
+		var providerErr *deployment.ProviderAPIError
+		if errors.As(err, &providerErr) {
+			httpStatus = providerErr.StatusCode
+			safeMessage = deployment.RedactEvidenceText(providerErr.Message)
+		}
+		slog.ErrorContext(r.Context(), "deployment provider target discovery failed",
+			"provider", c.Provider,
+			"operation", "list_targets",
+			"http_status", httpStatus,
+			"provider_error_message", safeMessage,
+		)
+		if safeMessage != "" {
+			writeError(w, http.StatusBadGateway, fmt.Sprintf("%s target discovery failed: %s", c.Provider, safeMessage))
+			return
+		}
 		writeError(w, http.StatusBadGateway, "provider target discovery failed")
 		return
 	}
