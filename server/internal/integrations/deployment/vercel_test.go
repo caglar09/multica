@@ -55,6 +55,37 @@ func TestVercelProviderValidatesTeamAndListsScopedProjects(t *testing.T) {
 	}
 }
 
+func TestVercelProviderCreateTargetReturnsRedactedHTTPError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/user":
+			json.NewEncoder(w).Encode(map[string]any{"user": map[string]any{"id": "user_1", "username": "caglar"}})
+		case "/v10/projects":
+			w.WriteHeader(http.StatusForbidden)
+			json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{
+				"message": "GitHub repository access denied: token=vercel-secret",
+			}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	_, err := NewVercelProvider(server.URL).CreateTarget(context.Background(), core.ProviderConnection{}, core.ConnectionCredentials{RawSecret: []byte("test-token")}, core.CreateTargetRequest{
+		Name: "web-app", Environment: "preview", Repository: "github.com/acme/web-app", Branch: "main", Confirmed: true,
+	})
+	if err == nil {
+		t.Fatal("CreateTarget succeeded unexpectedly")
+	}
+	var apiErr *core.ProviderAPIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusForbidden {
+		t.Fatalf("error = %T %v", err, err)
+	}
+	if strings.Contains(apiErr.Message, "vercel-secret") || !strings.Contains(apiErr.Message, "[REDACTED]") {
+		t.Fatalf("message was not safely redacted: %q", apiErr.Message)
+	}
+}
+
 func TestVercelProviderCreateRequiresConfirmationAndValidConfig(t *testing.T) {
 	var createCalled bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

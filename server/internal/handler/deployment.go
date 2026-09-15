@@ -6,7 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -746,6 +748,23 @@ func (h *Handler) CreateDeploymentProviderTarget(w http.ResponseWriter, r *http.
 	if err != nil {
 		if errors.Is(err, deployment.ErrTargetCreationConfirmationRequired) {
 			writeError(w, http.StatusBadRequest, "target creation requires confirmation")
+			return
+		}
+		httpStatus := 0
+		safeMessage := ""
+		var providerErr *deployment.ProviderAPIError
+		if errors.As(err, &providerErr) {
+			httpStatus = providerErr.StatusCode
+			safeMessage = deployment.RedactEvidenceText(providerErr.Message)
+		}
+		slog.ErrorContext(r.Context(), "deployment provider target creation failed",
+			"provider", c.Provider,
+			"operation", "create_target",
+			"http_status", httpStatus,
+			"provider_error_message", safeMessage,
+		)
+		if safeMessage != "" {
+			writeError(w, http.StatusBadGateway, fmt.Sprintf("%s target creation failed: %s", c.Provider, safeMessage))
 			return
 		}
 		writeError(w, http.StatusBadGateway, "provider target creation failed")

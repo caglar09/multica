@@ -785,14 +785,14 @@ func (p *VercelProvider) doJSON(ctx context.Context, operation, method, endpoint
 			} `json:"error"`
 		}
 		if err := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&apiErr); err == nil && apiErr.Error.Message != "" {
-			err := fmt.Errorf("vercel request returned status %d: %s", response.StatusCode, core.RedactEvidenceText(apiErr.Error.Message))
+			err := &core.ProviderAPIError{StatusCode: response.StatusCode, Message: core.RedactEvidenceText(apiErr.Error.Message)}
 			if response.StatusCode == http.StatusRequestTimeout || response.StatusCode == http.StatusTooEarly || response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= http.StatusInternalServerError {
 				return &core.RetryableProviderError{Err: err}
 			}
 			return &core.FinalProviderError{Err: err}
 		}
 		io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
-		err = fmt.Errorf("vercel request returned status %d", response.StatusCode)
+		err = &core.ProviderAPIError{StatusCode: response.StatusCode}
 		if response.StatusCode == http.StatusRequestTimeout || response.StatusCode == http.StatusTooEarly || response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= http.StatusInternalServerError {
 			return &core.RetryableProviderError{Err: err}
 		}
