@@ -30,7 +30,7 @@ func TestVercelProviderValidatesTeamAndListsScopedProjects(t *testing.T) {
 			json.NewEncoder(w).Encode(map[string]any{
 				"projects": []any{map[string]any{
 					"id": "prj_1", "name": "web", "framework": "nextjs",
-					"link": map[string]any{"repoId": "repo_1", "productionBranch": "main"},
+					"link": map[string]any{"repoId": 123456, "productionBranch": "main"},
 				}},
 				"pagination": map[string]any{"count": 1, "hasMore": false},
 			})
@@ -57,7 +57,7 @@ func TestVercelProviderValidatesTeamAndListsScopedProjects(t *testing.T) {
 		t.Fatalf("targets = %+v", targets)
 	}
 	var metadata map[string]string
-	if err := json.Unmarshal(targets[0].Metadata, &metadata); err != nil || metadata["repo_id"] != "repo_1" {
+	if err := json.Unmarshal(targets[0].Metadata, &metadata); err != nil || metadata["repo_id"] != "123456" {
 		t.Fatalf("target metadata = %s", targets[0].Metadata)
 	}
 	if projectQuery.Get("teamId") != "team_123" {
@@ -164,7 +164,10 @@ func TestVercelProviderCreateRequiresConfirmationAndValidConfig(t *testing.T) {
 					t.Fatalf("root create body must omit rootDirectory: %#v", body)
 				}
 			}
-			json.NewEncoder(w).Encode(map[string]any{"id": "prj_new", "name": "my-app", "framework": "nextjs"})
+			json.NewEncoder(w).Encode(map[string]any{
+				"id": "prj_new", "name": "my-app", "framework": "nextjs",
+				"link": map[string]any{"repoId": 987654, "productionBranch": "main"},
+			})
 		default:
 			http.NotFound(w, r)
 		}
@@ -193,6 +196,10 @@ func TestVercelProviderCreateRequiresConfirmationAndValidConfig(t *testing.T) {
 	if err != nil || target.ExternalID != "prj_new" || !createCalled {
 		t.Fatalf("created target=%+v err=%v called=%v", target, err, createCalled)
 	}
+	var createdMetadata map[string]string
+	if err := json.Unmarshal(target.Metadata, &createdMetadata); err != nil || createdMetadata["repo_id"] != "987654" {
+		t.Fatalf("created target metadata = %s", target.Metadata)
+	}
 	_, err = provider.CreateTarget(context.Background(), conn, creds, core.CreateTargetRequest{
 		Name: "custom-app", Confirmed: true, Framework: "custom", Repository: "owner/repo", Branch: "release",
 	})
@@ -206,6 +213,25 @@ func TestVercelProviderCreateRequiresConfirmationAndValidConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("root directory %q create: %v", rootDirectory, err)
 		}
+	}
+}
+
+func TestVercelProviderWrapsProjectResponseDecodeError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/user":
+			json.NewEncoder(w).Encode(map[string]any{"user": map[string]any{"id": "user_1", "username": "owner"}})
+		case "/v10/projects":
+			w.Write([]byte(`{"projects":`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	_, err := NewVercelProvider(server.URL).ListTargets(context.Background(), core.ProviderConnection{}, core.ConnectionCredentials{RawSecret: []byte("test-token")})
+	if err == nil || !strings.Contains(err.Error(), "decode vercel list_targets response") || !strings.Contains(err.Error(), "unexpected EOF") || strings.Contains(err.Error(), "test-token") {
+		t.Fatalf("decode error = %v", err)
 	}
 }
 

@@ -199,10 +199,10 @@ type vercelProject struct {
 	Framework string `json:"framework"`
 	AccountID string `json:"accountId"`
 	Link      *struct {
-		Type             string `json:"type"`
-		Repo             string `json:"repo"`
-		RepoID           string `json:"repoId"`
-		ProductionBranch string `json:"productionBranch"`
+		Type             string          `json:"type"`
+		Repo             string          `json:"repo"`
+		RepoID           json.RawMessage `json:"repoId"`
+		ProductionBranch string          `json:"productionBranch"`
 	} `json:"link"`
 	Targets map[string]struct {
 		URL string `json:"url"`
@@ -463,10 +463,26 @@ func projectTarget(project vercelProject, teamID string) core.RemoteTarget {
 	}
 	repoID := ""
 	if project.Link != nil {
-		repoID = project.Link.RepoID
+		repoID = normalizeVercelRepositoryID(project.Link.RepoID)
 	}
 	metadata, _ := json.Marshal(map[string]string{"team_id": teamID, "framework": project.Framework, "repository": repository, "repository_type": repositoryTypeValue, "repo_id": repoID})
 	return core.RemoteTarget{ExternalID: project.ID, Name: project.Name, Environment: "production", DefaultBranch: branch, WebURL: webURL, Metadata: metadata}
+}
+
+func normalizeVercelRepositoryID(raw json.RawMessage) string {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return ""
+	}
+	var stringID string
+	if json.Unmarshal(raw, &stringID) == nil {
+		return strings.TrimSpace(stringID)
+	}
+	var numberID json.Number
+	if json.Unmarshal(raw, &numberID) == nil {
+		return numberID.String()
+	}
+	return ""
 }
 
 type vercelDeployment struct {
@@ -813,7 +829,7 @@ func (p *VercelProvider) doJSON(ctx context.Context, operation, method, endpoint
 		return nil
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(out); err != nil {
-		return errors.New("invalid vercel response")
+		return fmt.Errorf("decode vercel %s response: %w", operation, err)
 	}
 	return nil
 }
