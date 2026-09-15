@@ -48,7 +48,7 @@ export function VercelTargetAttachDialog({
   repositoryMetadata,
   discoveredProjects = [],
   defaultEnvironment = "production",
-  defaultBranch = "main",
+  defaultBranch,
   onSubmitTarget,
 }: VercelTargetAttachDialogProps) {
   const { t } = useT("projects");
@@ -86,7 +86,7 @@ export function VercelTargetAttachDialog({
   const [targetName, setTargetName] = useState("");
   const [environment, setEnvironment] =
     useState<DeploymentEnvironment>(defaultEnvironment);
-  const [gitBranch, setGitBranch] = useState(defaultBranch);
+  const [gitBranch, setGitBranch] = useState(defaultBranch ?? "");
 
   const [submitting, setSubmitting] = useState(false);
 

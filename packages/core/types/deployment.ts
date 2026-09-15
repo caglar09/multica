@@ -171,6 +171,7 @@ export interface CreateDeploymentTargetInput {
 export interface TriggerDeploymentInput {
   target_id: string;
   action?: "deploy" | "promote" | "rollback";
+  repository?: string;
   git_ref?: string;
   commit_sha: string;
   commit_message?: string;
