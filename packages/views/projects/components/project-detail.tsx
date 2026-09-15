@@ -798,7 +798,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
               />
             ) : (
               <div
-                className="flex-1 overflow-y-auto p-6"
+                className="flex-1 overflow-y-auto p-6 lg:p-8"
                 data-testid="project-deployments-tab-content"
               >
                 <ProjectDeploymentsSection projectId={projectId} />
