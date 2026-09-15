@@ -90,7 +90,7 @@ describe("ProjectDeploymentsSection", () => {
       max_attempts: 3,
       request: {
         git_ref: "refs/heads/main",
-        commit_sha: "e33005fb816e642c2907b6953e19cb9",
+        commit_sha: "c82e4ff816e642c2907b6953e19cb9",
         environment: "production",
         target_name: "Production Target",
       },
@@ -110,6 +110,9 @@ describe("ProjectDeploymentsSection", () => {
           projectId="p_1"
           targets={mockTargets}
           operations={mockOperations}
+          currentCommitSha="c82e4ff816e642c2907b6953e19cb9"
+          currentGitRef="main"
+          currentCommitMessage="fix: deploy the selected source revision"
         />
       </QueryClientProvider>,
     );
@@ -137,6 +140,9 @@ describe("ProjectDeploymentsSection", () => {
           projectId="p_1"
           targets={mockTargets}
           operations={mockOperations}
+          currentCommitSha="c82e4ff816e642c2907b6953e19cb9"
+          currentGitRef="main"
+          currentCommitMessage="fix: deploy the selected source revision"
         />
       </QueryClientProvider>,
     );
@@ -161,6 +167,9 @@ describe("ProjectDeploymentsSection", () => {
           projectId="p_1"
           targets={mockTargets}
           operations={mockOperations}
+          currentCommitSha="c82e4ff816e642c2907b6953e19cb9"
+          currentGitRef="main"
+          currentCommitMessage="fix: deploy the selected source revision"
         />
       </QueryClientProvider>,
     );
@@ -172,6 +181,7 @@ describe("ProjectDeploymentsSection", () => {
     expect(
       screen.getByTestId("production-deploy-dialog-title"),
     ).toBeInTheDocument();
+    expect(screen.getByText("main (c82e4ff)")).toBeInTheDocument();
     expect(screen.getByTestId("confirm-deploy-button")).toBeDisabled();
 
     // Check checkbox
@@ -186,10 +196,34 @@ describe("ProjectDeploymentsSection", () => {
         expect.objectContaining({
           target_id: "tgt_prod",
           environment: "production",
+          commit_sha: "c82e4ff816e642c2907b6953e19cb9",
           approval_reference: expect.stringMatching(/^appr_/),
         }),
       );
     });
+  });
+
+  it("does not trigger deployment without a source revision", async () => {
+    const user = userEvent.setup();
+    mockMutateTrigger.mockClear();
+
+    renderWithI18n(
+      <QueryClientProvider client={queryClient}>
+        <ProjectDeploymentsSection
+          projectId="p_1"
+          targets={mockTargets}
+          operations={[]}
+        />
+      </QueryClientProvider>,
+    );
+
+    const triggerPreviewBtn = screen.getByTestId("trigger-deploy-tgt_preview");
+    expect(triggerPreviewBtn).toBeDisabled();
+    expect(screen.getByTestId("source-revision-unavailable")).toHaveTextContent(
+      "Source revision unavailable",
+    );
+    await user.click(triggerPreviewBtn);
+    expect(mockMutateTrigger).not.toHaveBeenCalled();
   });
 
   it("unlinks a target only after confirmation", async () => {

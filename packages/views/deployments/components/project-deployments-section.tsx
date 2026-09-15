@@ -39,7 +39,7 @@ import {
 } from "@multica/core/deployments/queries";
 import { projectResourcesOptions } from "@multica/core/projects";
 import { useT } from "../../i18n";
-import { DeploymentDetailCard } from "./deployment-detail-card";
+import { DeploymentDetailCard, repositoryCommitUrl } from "./deployment-detail-card";
 import { VercelTargetAttachDialog } from "./vercel-target-attach-dialog";
 import { ProductionDeployConfirmDialog } from "./production-deploy-confirm-dialog";
 import { PromoteDeploymentConfirmDialog } from "./promote-deployment-confirm-dialog";
@@ -65,9 +65,9 @@ export function ProjectDeploymentsSection({
   connections: propConnections,
   discoveredProjects: propDiscoveredProjects,
   repositoryMetadata,
-  currentCommitSha = "e33005fb816e642c2907b695",
-  currentGitRef = "main",
-  currentCommitMessage = "feat: deployment providers core integration",
+  currentCommitSha,
+  currentGitRef,
+  currentCommitMessage,
   className,
 }: ProjectDeploymentsSectionProps) {
   const { t } = useT("projects");
@@ -90,7 +90,10 @@ export function ProjectDeploymentsSection({
     | GithubRepoResourceRef
     | undefined;
   const repository = githubRef?.url;
-  const defaultBranch = githubRef?.ref ?? githubRef?.default_branch_hint ?? "main";
+  const defaultBranch = githubRef?.ref ?? githubRef?.default_branch_hint;
+  const sourceRevisionAvailable = Boolean(
+    currentCommitSha?.trim() && currentGitRef?.trim(),
+  );
 
   const queriedConnections = useQuery({
     ...deploymentConnectionsOptions(wsId),
@@ -137,11 +140,13 @@ export function ProjectDeploymentsSection({
     propDiscoveredProjects ?? queriedDiscoveredProjects.data ?? [];
 
   const handleTriggerDeploy = (target: DeploymentTarget) => {
+    if (!sourceRevisionAvailable || !currentCommitSha || !currentGitRef) return;
     if (target.environment === "production") {
       setConfirmTarget(target);
     } else {
       triggerDeployMutation.mutate({
         target_id: target.id,
+        repository: repository || target.config?.repository,
         commit_sha: currentCommitSha,
         git_ref: currentGitRef,
         commit_message: currentCommitMessage,
@@ -152,8 +157,10 @@ export function ProjectDeploymentsSection({
 
   const handleConfirmProductionDeploy = async (approvalReference: string) => {
     if (!confirmTarget) return;
+    if (!sourceRevisionAvailable || !currentCommitSha || !currentGitRef) return;
     await triggerDeployMutation.mutateAsync({
       target_id: confirmTarget.id,
+      repository: repository || confirmTarget.config?.repository,
       commit_sha: currentCommitSha,
       git_ref: currentGitRef,
       commit_message: currentCommitMessage,
@@ -195,6 +202,14 @@ export function ProjectDeploymentsSection({
           <span>{t(($) => $.deployments.attach_vercel)}</span>
         </Button>
       </div>
+      {!sourceRevisionAvailable ? (
+        <p
+          className="text-sm text-muted-foreground"
+          data-testid="source-revision-unavailable"
+        >
+          Source revision unavailable
+        </p>
+      ) : null}
 
       {/* Connected Targets */}
       <div className="flex flex-col gap-3">
@@ -281,8 +296,10 @@ export function ProjectDeploymentsSection({
                       {latestOp?.request.commit_sha ? (
                         <a
                           href={
-                            latestOp.evidence?.inspector_url ||
-                            `https://github.com/caglar09/multica/commit/${latestOp.request.commit_sha}`
+                            repositoryCommitUrl(
+                              target.config?.repository,
+                              latestOp.request.commit_sha,
+                            ) || latestOp.evidence?.inspector_url
                           }
                           target="_blank"
                           rel="noopener noreferrer"
@@ -302,6 +319,7 @@ export function ProjectDeploymentsSection({
                         size="sm"
                         variant={isProd ? "destructive" : "default"}
                         onClick={() => handleTriggerDeploy(target)}
+                        disabled={!sourceRevisionAvailable || triggerDeployMutation.isPending}
                         className="gap-1.5 h-8 text-xs font-medium"
                         data-testid={`trigger-deploy-${target.id}`}
                       >
@@ -394,7 +412,7 @@ export function ProjectDeploymentsSection({
           targetName={confirmTarget.name}
           providerName={t(($) => $.deployments.default_provider_name)}
           teamSlug={confirmTarget.config?.team_slug}
-          commitSha={currentCommitSha}
+          commitSha={currentCommitSha ?? ""}
           gitRef={currentGitRef}
           commitMessage={currentCommitMessage}
           environment="production"

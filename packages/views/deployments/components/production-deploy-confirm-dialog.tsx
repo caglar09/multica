@@ -44,7 +44,7 @@ export function ProductionDeployConfirmDialog({
   providerName = "Vercel",
   teamSlug,
   commitSha,
-  gitRef = "refs/heads/main",
+  gitRef,
   commitMessage,
   initiatorName = "Current User",
   environment = "production",

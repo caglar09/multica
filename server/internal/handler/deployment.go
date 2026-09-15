@@ -89,6 +89,7 @@ type deploymentTargetPatch struct {
 
 type deploymentActionRequest struct {
 	Action            string `json:"action"`
+	Repository        string `json:"repository"`
 	GitRef            string `json:"git_ref"`
 	CommitSHA         string `json:"commit_sha"`
 	CommitMessage     string `json:"commit_message"`
@@ -410,6 +411,47 @@ func targetExternalID(value *string) string {
 		return ""
 	}
 	return strings.TrimSpace(*value)
+}
+
+func normalizeDeploymentRepository(repository string) string {
+	repository = strings.TrimSpace(strings.TrimSuffix(repository, ".git"))
+	for _, prefix := range []string{"https://github.com/", "http://github.com/", "github.com/", "git@github.com:"} {
+		if strings.HasPrefix(repository, prefix) {
+			return strings.Trim(repository[len(prefix):], "/")
+		}
+	}
+	return strings.Trim(repository, "/")
+}
+
+func normalizeDeploymentRef(ref string) string {
+	ref = strings.TrimSpace(ref)
+	for _, prefix := range []string{"refs/heads/", "refs/tags/"} {
+		ref = strings.TrimPrefix(ref, prefix)
+	}
+	return ref
+}
+
+func validateDeploymentSourceRevision(target deployment.Target, req deploymentActionRequest) error {
+	_, targetRepository, targetBranch, err := targetSourcePolicy(deploymentTargetRequest{Config: target.Config}, nil, "")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(req.CommitSHA) == "" {
+		return errors.New("commit_sha is required")
+	}
+	if strings.TrimSpace(req.GitRef) == "" {
+		return errors.New("git_ref is required")
+	}
+	if strings.TrimSpace(req.Repository) == "" {
+		return errors.New("source repository is required")
+	}
+	if normalizeDeploymentRepository(req.Repository) != normalizeDeploymentRepository(targetRepository) {
+		return errors.New("source repository does not match deployment target")
+	}
+	if normalizeDeploymentRef(req.GitRef) != normalizeDeploymentRef(targetBranch) {
+		return errors.New("source ref does not match deployment target")
+	}
+	return nil
 }
 
 func deploymentSecret(req deploymentConnectionRequest) ([]byte, bool) {
@@ -1106,10 +1148,6 @@ func (h *Handler) TriggerDeployment(w http.ResponseWriter, r *http.Request) {
 	if !decodeDeploymentJSON(w, r, &req) {
 		return
 	}
-	if strings.TrimSpace(req.CommitSHA) == "" {
-		writeError(w, http.StatusBadRequest, "commit_sha is required")
-		return
-	}
 	action := strings.TrimSpace(req.Action)
 	if action == "" {
 		action = "deploy"
@@ -1135,7 +1173,7 @@ func (h *Handler) TriggerDeployment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "external_id is required for deployment")
 		return
 	}
-	if _, _, _, err := targetSourcePolicy(deploymentTargetRequest{Config: target.Config}, nil, ""); err != nil {
+	if err := validateDeploymentSourceRevision(target, req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -1147,7 +1185,7 @@ func (h *Handler) TriggerDeployment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "provider does not support deployment triggers")
 		return
 	}
-	requestBody := mustJSON(map[string]any{"action": action, "git_ref": req.GitRef, "commit_sha": req.CommitSHA, "commit_message": req.CommitMessage, "environment": environment, "target_name": target.Name, "approval_reference": req.ApprovalReference})
+	requestBody := mustJSON(map[string]any{"action": action, "repository": req.Repository, "git_ref": req.GitRef, "commit_sha": req.CommitSHA, "commit_message": req.CommitMessage, "environment": environment, "target_name": target.Name, "approval_reference": req.ApprovalReference})
 	operation, created, err := h.deploymentRepository().CreateOperation(r.Context(), deployment.CreateOperationInput{ID: uuid.New(), WorkspaceID: target.WorkspaceID, TargetID: target.ID, Action: action, IdempotencyKey: r.Header.Get("Idempotency-Key"), SourceRevision: req.CommitSHA, Environment: environment, OperationKind: action, ApprovalReference: req.ApprovalReference, MaxAttempts: 3, Request: requestBody})
 	if err != nil {
 		writeDeploymentRepositoryError(w, err)

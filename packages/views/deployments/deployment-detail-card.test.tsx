@@ -18,6 +18,7 @@ describe("DeploymentDetailCard", () => {
     config: {
       project_name: "my-web-app",
       team_slug: "acme-corp",
+      repository: "https://github.com/caglar09/clock-time",
       framework: "nextjs",
     },
     created_at: "2026-09-13T00:00:00Z",
@@ -35,7 +36,7 @@ describe("DeploymentDetailCard", () => {
     max_attempts: 3,
     request: {
       git_ref: "refs/heads/main",
-      commit_sha: "e33005fb816e642c2907b6953e19cb9",
+      commit_sha: "c82e4ff816e642c2907b6953e19cb9",
       commit_message: "feat: add vercel integration",
       environment: "production",
       target_name: "Production Web",
@@ -63,7 +64,7 @@ describe("DeploymentDetailCard", () => {
       screen.getByTestId("environment-badge-production"),
     ).toBeInTheDocument();
     expect(screen.getByTestId("deployment-commit-sha")).toHaveTextContent(
-      "e33005f",
+      "c82e4ff",
     );
     expect(screen.getByTestId("deployment-git-ref")).toHaveTextContent(
       "refs/heads/main",
@@ -100,6 +101,20 @@ describe("DeploymentDetailCard", () => {
     );
     expect(dashboardLink).toHaveAttribute("target", "_blank");
     expect(dashboardLink).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("builds the source revision link from the target repository", () => {
+    renderWithI18n(
+      <DeploymentDetailCard
+        operation={mockReadyOperation}
+        target={mockTarget}
+      />,
+    );
+
+    expect(screen.getByTestId("deployment-source-revision-link")).toHaveAttribute(
+      "href",
+      "https://github.com/caglar09/clock-time/commit/c82e4ff816e642c2907b6953e19cb9",
+    );
   });
 
   it("handles fallback dashboard URL constructed from target when inspector_url is omitted", () => {

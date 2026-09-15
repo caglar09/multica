@@ -29,6 +29,31 @@ import type {
 import { DEFAULT_VERCEL_CAPABILITIES } from "@multica/core/types";
 import { useT } from "../../i18n";
 
+export function repositoryCommitUrl(
+  repository: string | undefined,
+  sha: string | undefined,
+): string | undefined {
+  if (!repository || !sha) return undefined;
+  const value = repository.trim();
+  const sshMatch = value.match(/^git@github\.com:(.+)$/i);
+  const candidate = sshMatch
+    ? `https://github.com/${sshMatch[1]}`
+    : /^https?:\/\//i.test(value)
+      ? value
+      : `https://${value}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.hostname.toLowerCase() !== "github.com" && parsed.hostname.toLowerCase() !== "www.github.com") {
+      return undefined;
+    }
+    const path = parsed.pathname.replace(/^\/+|\/+$/g, "").replace(/\.git$/, "");
+    if (path.split("/").length !== 2) return undefined;
+    return `https://github.com/${path}/commit/${encodeURIComponent(sha)}`;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface DeploymentDetailCardProps {
   operation: DeploymentOperation;
   target?: DeploymentTarget;
@@ -104,10 +129,8 @@ export function DeploymentDetailCard({
       ? `https://vercel.com/${target.config.team_slug || "~"}/${target.config.project_name}`
       : undefined);
   const sourceRevisionUrl =
-    operation.evidence?.inspector_url ||
-    (operation.request.commit_sha
-      ? `https://github.com/caglar09/multica/commit/${operation.request.commit_sha}`
-      : undefined);
+    repositoryCommitUrl(target?.config?.repository, operation.request.commit_sha) ||
+    operation.evidence?.inspector_url;
 
   const getStatusBadge = (s: DeploymentOperationStatus) => {
     switch (s) {

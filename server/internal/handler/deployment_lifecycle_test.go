@@ -56,7 +56,7 @@ func newDeploymentLifecycleFixture(t *testing.T) (*Handler, *deployment.MemoryRe
 
 func triggerLifecycleDeployment(t *testing.T, h *Handler, workspaceID uuid.UUID, target deployment.Target, mockDB *mockDeploymentDB) deployment.Operation {
 	t.Helper()
-	body := []byte(`{"action":"deploy","git_ref":"main","commit_sha":"lifecycle-sha","commit_message":"test"}`)
+	body := []byte(`{"action":"deploy","repository":"owner/repo","git_ref":"main","commit_sha":"lifecycle-sha","commit_message":"test"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/workspaces/"+workspaceID.String()+"/deployment-targets/"+target.ID.String()+"/deploy", bytes.NewReader(body))
 	req = withMemberAuth(req, workspaceID.String(), "member", mockDB)
 	req = withChiURLParams(req, map[string]string{"id": workspaceID.String(), "targetId": target.ID.String()})
