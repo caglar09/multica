@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -138,6 +140,55 @@ func fetchGitHubSourceRevision(
 	}, nil
 }
 
+func runLocalGit(ctx context.Context, repoPath string, args ...string) (string, error) {
+	if !filepath.IsAbs(repoPath) {
+		return "", errors.New("local repository path must be absolute")
+	}
+	cmdArgs := append([]string{"-C", repoPath}, args...)
+	cmd := exec.CommandContext(ctx, "git", cmdArgs...)
+	output, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(output)), nil
+}
+
+func resolveLocalGitHubSourceRevision(
+	ctx context.Context,
+	repoPath, owner, repo, requestedRef string,
+) (githubSourceRevision, error) {
+	remote, err := runLocalGit(ctx, repoPath, "remote", "get-url", "origin")
+	if err != nil {
+		return githubSourceRevision{}, err
+	}
+	remoteOwner, remoteRepo, ok := githubRepositoryParts(remote)
+	if !ok || !strings.EqualFold(remoteOwner, owner) || !strings.EqualFold(remoteRepo, repo) {
+		return githubSourceRevision{}, errors.New("local repository origin does not match project repository")
+	}
+
+	ref := githubSourceRef(requestedRef)
+	if ref == "" {
+		ref, err = runLocalGit(ctx, repoPath, "symbolic-ref", "--quiet", "--short", "HEAD")
+		if err != nil {
+			ref = "HEAD"
+		}
+	}
+	commit, err := runLocalGit(ctx, repoPath, "rev-parse", "--verify", ref+"^{commit}")
+	if err != nil || commit == "" {
+		return githubSourceRevision{}, errors.New("local repository ref is unavailable")
+	}
+	message, err := runLocalGit(ctx, repoPath, "log", "-1", "--format=%B", commit)
+	if err != nil {
+		return githubSourceRevision{}, errors.New("local repository commit message is unavailable")
+	}
+	return githubSourceRevision{
+		Repository:    owner + "/" + repo,
+		GitRef:        ref,
+		CommitSHA:     commit,
+		CommitMessage: message,
+	}, nil
+}
+
 func acquireGitHubInstallationToken(ctx context.Context, installationID int64, contentsRead bool) (*http.Client, string, error) {
 	appJWT, err := signGitHubAppJWT(time.Now())
 	if err != nil {
@@ -211,6 +262,25 @@ func (h *Handler) GetProjectDeploymentSourceRevision(w http.ResponseWriter, r *h
 	if !valid {
 		writeError(w, http.StatusUnprocessableEntity, "source revision unavailable")
 		return
+	}
+	for _, resource := range resources {
+		if resource.ResourceType != "local_directory" || resource.WorkspaceID != project.WorkspaceID {
+			continue
+		}
+		var localRef localDirectoryRef
+		if json.Unmarshal(resource.ResourceRef, &localRef) != nil {
+			continue
+		}
+		if revision, localErr := resolveLocalGitHubSourceRevision(
+			r.Context(),
+			strings.TrimSpace(localRef.LocalPath),
+			owner,
+			repo,
+			requestedRef,
+		); localErr == nil {
+			writeJSON(w, http.StatusOK, deploymentSourceRevisionResponse(revision))
+			return
+		}
 	}
 
 	client := &http.Client{Timeout: 15 * time.Second}
