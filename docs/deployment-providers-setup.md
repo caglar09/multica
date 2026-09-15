@@ -52,9 +52,12 @@ MULTICA_DEPLOYMENT_VERCEL_CLIENT_ID="oac_xxxxxxxxxxxx"
 MULTICA_DEPLOYMENT_VERCEL_CLIENT_SECRET="sec_xxxxxxxxxxxx"
 MULTICA_DEPLOYMENT_VERCEL_OAUTH_REDIRECT_URL="https://app.multica.ai/api/integrations/deployment/vercel/callback"
 
-# Cryptographic KeyRing (AES-256-GCM SecretBox)
-# Format: 32-byte hex-encoded string (64 hex characters)
-MULTICA_DEPLOYMENT_SECRETBOX_KEY_V1="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+# Deployment credential encryption (AES-256-GCM SecretBox)
+# Format: base64-encoded 32-byte key; generate with: openssl rand -base64 32
+MULTICA_DEPLOYMENT_SECRET_KEY="<base64-encoded-32-byte-key>"
+# Optional rotation form: "1:<base64-key>,2:<base64-key>"
+# MULTICA_DEPLOYMENT_SECRET_KEYRING="1:<base64-key>"
+# MULTICA_DEPLOYMENT_SECRET_PRIMARY_KEY="1"
 ```
 
 ### 2.3 User Experience in Multica Cloud
