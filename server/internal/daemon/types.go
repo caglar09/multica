@@ -42,6 +42,14 @@ type RepoData struct {
 	Ref         string `json:"ref,omitempty"`
 }
 
+type DeploymentSourceBinding struct {
+	ProjectID  string `json:"project_id"`
+	Repository string `json:"repository"`
+	GitRef     string `json:"git_ref,omitempty"`
+	LocalPath  string `json:"local_path,omitempty"`
+	DaemonID   string `json:"daemon_id,omitempty"`
+}
+
 // ProjectResourceData mirrors handler.ProjectResourceData — a single project
 // resource as delivered to the daemon. resource_ref is type-specific JSON.
 type ProjectResourceData struct {

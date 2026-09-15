@@ -302,15 +302,16 @@ var (
 // surfaced each project repo so two projects using the same URL don't leak refs
 // into each other.
 type workspaceState struct {
-	workspaceID     string
-	runtimeIDs      []string
-	reposVersion    string // stored for future use: skip refresh when version unchanged
-	allowedRepoURLs map[string]struct{}
-	taskRepoURLs    map[string]struct{}
-	taskRepoRefs    map[string]map[string]string // taskID -> repo URL -> checkout ref
-	settings        json.RawMessage              // workspace settings (JSONB)
-	lastRepoSyncErr string
-	repoRefreshMu   contextLock
+	workspaceID       string
+	runtimeIDs        []string
+	reposVersion      string // stored for future use: skip refresh when version unchanged
+	allowedRepoURLs   map[string]struct{}
+	taskRepoURLs      map[string]struct{}
+	taskRepoRefs      map[string]map[string]string // taskID -> repo URL -> checkout ref
+	deploymentSources []DeploymentSourceBinding
+	settings          json.RawMessage // workspace settings (JSONB)
+	lastRepoSyncErr   string
+	repoRefreshMu     contextLock
 	// coAuthorPublishMu serializes publication of the Co-authored-by verdict
 	// for this workspace. Unlike the fields above it is NOT guarded by
 	// Daemon.mu: it exists precisely so the verdict can be read and written as
@@ -1538,6 +1539,9 @@ func (d *Daemon) applyRegisterResponseInPlace(workspaceID string, resp *Register
 		ws.reposVersion = resp.ReposVersion
 		ws.allowedRepoURLs = repoAllowlist(resp.Repos)
 	}
+	if resp.DeploymentSources != nil {
+		ws.deploymentSources = append([]DeploymentSourceBinding(nil), resp.DeploymentSources...)
+	}
 	if len(resp.Settings) > 0 {
 		ws.settings = resp.Settings
 	}
@@ -1638,6 +1642,9 @@ func (d *Daemon) mergeBuiltinRegisterResponse(workspaceID string, resp *Register
 	if resp.ReposVersion != "" {
 		ws.reposVersion = resp.ReposVersion
 		ws.allowedRepoURLs = repoAllowlist(resp.Repos)
+	}
+	if resp.DeploymentSources != nil {
+		ws.deploymentSources = append([]DeploymentSourceBinding(nil), resp.DeploymentSources...)
 	}
 	if len(resp.Settings) > 0 {
 		ws.settings = resp.Settings
@@ -3431,7 +3438,14 @@ func (d *Daemon) syncWorkspaceRepos(workspaceID string, repos []RepoData) {
 }
 
 func (d *Daemon) syncWorkspaceReposContext(ctx context.Context, workspaceID string, repos []RepoData) {
+	var sources []DeploymentSourceBinding
+	d.mu.Lock()
+	if ws, ok := d.workspaces[workspaceID]; ok {
+		sources = append([]DeploymentSourceBinding(nil), ws.deploymentSources...)
+	}
+	d.mu.Unlock()
 	if d.repoCache == nil {
+		d.reportDeploymentSources(ctx, workspaceID, sources)
 		return
 	}
 	var err error
@@ -3445,9 +3459,11 @@ func (d *Daemon) syncWorkspaceReposContext(ctx context.Context, workspaceID stri
 	if err != nil {
 		d.setWorkspaceRepoSyncError(workspaceID, err.Error())
 		d.logger.Warn("repo cache sync failed", "workspace_id", workspaceID, "error", err)
+		d.reportDeploymentSources(ctx, workspaceID, sources)
 		return
 	}
 	d.setWorkspaceRepoSyncError(workspaceID, "")
+	d.reportDeploymentSources(ctx, workspaceID, sources)
 }
 
 func (d *Daemon) refreshWorkspaceRepos(ctx context.Context, workspaceID string) (*WorkspaceReposResponse, error) {
@@ -3463,6 +3479,9 @@ func (d *Daemon) refreshWorkspaceRepos(ctx context.Context, workspaceID string) 
 	if ws, ok := d.workspaces[workspaceID]; ok {
 		ws.reposVersion = resp.ReposVersion
 		ws.allowedRepoURLs = repoAllowlist(resp.Repos)
+		if resp.DeploymentSources != nil {
+			ws.deploymentSources = append([]DeploymentSourceBinding(nil), resp.DeploymentSources...)
+		}
 		// Keep the cached settings in sync with the server. The daemon's
 		// feature gates (e.g. workspaceCoAuthoredByEnabled) read directly from
 		// this field, so toggling a Setting in the web UI must update it here
@@ -3477,6 +3496,7 @@ func (d *Daemon) refreshWorkspaceRepos(ctx context.Context, workspaceID string) 
 	// what makes a toggled-off setting apply to checkouts that already exist
 	// instead of only to the next one (MUL-6921).
 	d.persistCoAuthoredByState(workspaceID)
+	go d.reportDeploymentSources(context.Background(), workspaceID, resp.DeploymentSources)
 
 	return resp, nil
 }
@@ -4298,6 +4318,7 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcileProfiles bo
 				d.logger.Info("registered runtime", "workspace_id", id, "runtime_id", rt.ID, "provider", rt.Provider)
 			}
 			ws := newWorkspaceState(id, runtimeIDs, resp.ReposVersion, resp.Repos, resp.Settings)
+			ws.deploymentSources = append([]DeploymentSourceBinding(nil), resp.DeploymentSources...)
 			// Seed the profile signature so later on-demand change notifications can
 			// detect drift without re-registering on duplicates (empty sig is the
 			// explicit "unknown — keep the previous value" sentinel from
@@ -4341,6 +4362,7 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcileProfiles bo
 		if d.repoCache != nil && len(resp.Repos) > 0 {
 			go d.syncWorkspaceRepos(id, resp.Repos)
 		}
+		go d.reportDeploymentSources(context.Background(), id, resp.DeploymentSources)
 
 		// Tell the server about any tasks the previous daemon process was
 		// running on these runtimes. Without this, an issue can stay stuck

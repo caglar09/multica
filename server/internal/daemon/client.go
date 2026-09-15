@@ -971,10 +971,11 @@ func (c *Client) Deregister(ctx context.Context, runtimeIDs []string, reasons ma
 
 // RegisterResponse holds the server's response to a daemon registration.
 type RegisterResponse struct {
-	Runtimes     []Runtime       `json:"runtimes"`
-	Repos        []RepoData      `json:"repos"`
-	ReposVersion string          `json:"repos_version"`
-	Settings     json.RawMessage `json:"settings,omitempty"`
+	Runtimes          []Runtime                 `json:"runtimes"`
+	Repos             []RepoData                `json:"repos"`
+	ReposVersion      string                    `json:"repos_version"`
+	Settings          json.RawMessage           `json:"settings,omitempty"`
+	DeploymentSources []DeploymentSourceBinding `json:"deployment_sources,omitempty"`
 }
 
 func (c *Client) Register(ctx context.Context, req map[string]any) (*RegisterResponse, error) {
@@ -986,10 +987,11 @@ func (c *Client) Register(ctx context.Context, req map[string]any) (*RegisterRes
 }
 
 type WorkspaceReposResponse struct {
-	WorkspaceID  string          `json:"workspace_id"`
-	Repos        []RepoData      `json:"repos"`
-	ReposVersion string          `json:"repos_version"`
-	Settings     json.RawMessage `json:"settings,omitempty"`
+	WorkspaceID       string                    `json:"workspace_id"`
+	Repos             []RepoData                `json:"repos"`
+	ReposVersion      string                    `json:"repos_version"`
+	Settings          json.RawMessage           `json:"settings,omitempty"`
+	DeploymentSources []DeploymentSourceBinding `json:"deployment_sources,omitempty"`
 }
 
 func (c *Client) GetWorkspaceRepos(ctx context.Context, workspaceID string) (*WorkspaceReposResponse, error) {
@@ -998,6 +1000,11 @@ func (c *Client) GetWorkspaceRepos(ctx context.Context, workspaceID string) (*Wo
 		return nil, err
 	}
 	return &resp, nil
+}
+
+func (c *Client) ReportDeploymentSourceRevision(ctx context.Context, workspaceID, projectID string, revision DeploymentSourceRevision) error {
+	path := fmt.Sprintf("/api/daemon/workspaces/%s/projects/%s/deployment-source-revision", workspaceID, projectID)
+	return c.postJSON(ctx, path, revision, nil)
 }
 
 // RuntimeProfile mirrors the server's workspace custom runtime profile

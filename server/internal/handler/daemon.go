@@ -222,10 +222,11 @@ type DaemonRegisterRequest struct {
 }
 
 type daemonWorkspaceReposResponse struct {
-	WorkspaceID  string          `json:"workspace_id"`
-	Repos        []RepoData      `json:"repos"`
-	ReposVersion string          `json:"repos_version"`
-	Settings     json.RawMessage `json:"settings,omitempty"`
+	WorkspaceID       string                   `json:"workspace_id"`
+	Repos             []RepoData               `json:"repos"`
+	ReposVersion      string                   `json:"repos_version"`
+	Settings          json.RawMessage          `json:"settings,omitempty"`
+	DeploymentSources []daemonDeploymentSource `json:"deployment_sources,omitempty"`
 }
 
 func normalizeWorkspaceRepos(repos []RepoData) []RepoData {
@@ -734,12 +735,14 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 	})
 
 	repoResp := workspaceReposResponse(req.WorkspaceID, ws.Repos, ws.Settings)
+	repoResp.DeploymentSources = h.daemonDeploymentSources(r.Context(), req.WorkspaceID)
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"runtimes":      resp,
-		"repos":         repoResp.Repos,
-		"repos_version": repoResp.ReposVersion,
-		"settings":      repoResp.Settings,
+		"runtimes":           resp,
+		"repos":              repoResp.Repos,
+		"repos_version":      repoResp.ReposVersion,
+		"settings":           repoResp.Settings,
+		"deployment_sources": repoResp.DeploymentSources,
 	})
 }
 
@@ -917,7 +920,9 @@ func (h *Handler) GetDaemonWorkspaceRepos(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	writeJSON(w, http.StatusOK, workspaceReposResponse(workspaceID, ws.Repos, ws.Settings))
+	repoResp := workspaceReposResponse(workspaceID, ws.Repos, ws.Settings)
+	repoResp.DeploymentSources = h.daemonDeploymentSources(r.Context(), workspaceID)
+	writeJSON(w, http.StatusOK, repoResp)
 }
 
 // setRuntimeOffline flips a runtime offline, recording the daemon's reason when

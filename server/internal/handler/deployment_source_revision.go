@@ -6,15 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/middleware"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 type deploymentSourceRevisionResponse struct {
@@ -44,7 +46,12 @@ func githubRepositoryParts(raw string) (string, string, bool) {
 	if strings.HasPrefix(raw, "git@github.com:") {
 		raw = "https://github.com/" + strings.TrimPrefix(raw, "git@github.com:")
 	} else if !strings.Contains(raw, "://") {
-		raw = "https://" + raw
+		trimmed := strings.Trim(raw, "/")
+		if strings.Count(trimmed, "/") == 1 {
+			raw = "https://github.com/" + trimmed
+		} else {
+			raw = "https://" + raw
+		}
 	}
 	parsed, err := url.Parse(raw)
 	if err != nil || !strings.EqualFold(parsed.Hostname(), "github.com") {
@@ -140,55 +147,6 @@ func fetchGitHubSourceRevision(
 	}, nil
 }
 
-func runLocalGit(ctx context.Context, repoPath string, args ...string) (string, error) {
-	if !filepath.IsAbs(repoPath) {
-		return "", errors.New("local repository path must be absolute")
-	}
-	cmdArgs := append([]string{"-C", repoPath}, args...)
-	cmd := exec.CommandContext(ctx, "git", cmdArgs...)
-	output, err := cmd.Output()
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(output)), nil
-}
-
-func resolveLocalGitHubSourceRevision(
-	ctx context.Context,
-	repoPath, owner, repo, requestedRef string,
-) (githubSourceRevision, error) {
-	remote, err := runLocalGit(ctx, repoPath, "remote", "get-url", "origin")
-	if err != nil {
-		return githubSourceRevision{}, err
-	}
-	remoteOwner, remoteRepo, ok := githubRepositoryParts(remote)
-	if !ok || !strings.EqualFold(remoteOwner, owner) || !strings.EqualFold(remoteRepo, repo) {
-		return githubSourceRevision{}, errors.New("local repository origin does not match project repository")
-	}
-
-	ref := githubSourceRef(requestedRef)
-	if ref == "" {
-		ref, err = runLocalGit(ctx, repoPath, "symbolic-ref", "--quiet", "--short", "HEAD")
-		if err != nil {
-			ref = "HEAD"
-		}
-	}
-	commit, err := runLocalGit(ctx, repoPath, "rev-parse", "--verify", ref+"^{commit}")
-	if err != nil || commit == "" {
-		return githubSourceRevision{}, errors.New("local repository ref is unavailable")
-	}
-	message, err := runLocalGit(ctx, repoPath, "log", "-1", "--format=%B", commit)
-	if err != nil {
-		return githubSourceRevision{}, errors.New("local repository commit message is unavailable")
-	}
-	return githubSourceRevision{
-		Repository:    owner + "/" + repo,
-		GitRef:        ref,
-		CommitSHA:     commit,
-		CommitMessage: message,
-	}, nil
-}
-
 func acquireGitHubInstallationToken(ctx context.Context, installationID int64, contentsRead bool) (*http.Client, string, error) {
 	appJWT, err := signGitHubAppJWT(time.Now())
 	if err != nil {
@@ -229,6 +187,171 @@ func acquireGitHubInstallationToken(ctx context.Context, installationID int64, c
 	return client, tokenBody.Token, nil
 }
 
+type daemonDeploymentSource struct {
+	ProjectID  string `json:"project_id"`
+	Repository string `json:"repository"`
+	GitRef     string `json:"git_ref,omitempty"`
+	LocalPath  string `json:"local_path,omitempty"`
+	DaemonID   string `json:"daemon_id,omitempty"`
+}
+
+func (h *Handler) daemonDeploymentSources(ctx context.Context, workspaceID string) []daemonDeploymentSource {
+	rows, err := h.Queries.ListDeploymentSourceResourcesByWorkspace(ctx, parseUUID(workspaceID))
+	if err != nil {
+		slog.Warn("deployment source resources unavailable", "workspace_id", workspaceID, "error", err)
+		return nil
+	}
+	type projectSources struct {
+		github []struct{ repository, gitRef string }
+		local  []struct{ path, daemonID string }
+	}
+	byProject := make(map[string]*projectSources)
+	for _, row := range rows {
+		projectID := uuidToString(row.ProjectID)
+		entry := byProject[projectID]
+		if entry == nil {
+			entry = &projectSources{}
+			byProject[projectID] = entry
+		}
+		switch row.ResourceType {
+		case "github_repo":
+			var ref githubRepoRef
+			if json.Unmarshal(row.ResourceRef, &ref) != nil {
+				continue
+			}
+			_, _, ok := githubRepositoryParts(ref.URL)
+			if !ok {
+				continue
+			}
+			gitRef := githubSourceRef(ref.Ref)
+			if gitRef == "" {
+				gitRef = githubSourceRef(ref.DefaultBranchHint)
+			}
+			// Keep the resource URL for the daemon's repo-cache key. The daemon
+			// canonicalizes it before comparing the origin and reporting the
+			// revision to the backend.
+			entry.github = append(entry.github, struct{ repository, gitRef string }{strings.TrimSpace(ref.URL), gitRef})
+		case "local_directory":
+			var ref localDirectoryRef
+			if json.Unmarshal(row.ResourceRef, &ref) != nil || strings.TrimSpace(ref.LocalPath) == "" {
+				continue
+			}
+			entry.local = append(entry.local, struct{ path, daemonID string }{strings.TrimSpace(ref.LocalPath), strings.TrimSpace(ref.DaemonID)})
+		}
+	}
+	result := make([]daemonDeploymentSource, 0)
+	for projectID, sources := range byProject {
+		for _, github := range sources.github {
+			if len(sources.local) == 0 {
+				result = append(result, daemonDeploymentSource{ProjectID: projectID, Repository: github.repository, GitRef: github.gitRef})
+				continue
+			}
+			for _, local := range sources.local {
+				result = append(result, daemonDeploymentSource{ProjectID: projectID, Repository: github.repository, GitRef: github.gitRef, LocalPath: local.path, DaemonID: local.daemonID})
+			}
+		}
+	}
+	return result
+}
+
+func validGitCommitSHA(value string) bool {
+	value = strings.TrimSpace(value)
+	if len(value) < 7 || len(value) > 64 {
+		return false
+	}
+	for _, ch := range value {
+		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+func (h *Handler) ReportDaemonDeploymentSourceRevision(w http.ResponseWriter, r *http.Request) {
+	if middleware.DaemonAuthPathFromContext(r.Context()) != middleware.DaemonAuthPathDaemonToken {
+		writeError(w, http.StatusUnauthorized, "daemon token required")
+		return
+	}
+	workspaceID := strings.TrimSpace(chi.URLParam(r, "workspaceId"))
+	if !h.requireDaemonWorkspaceAccess(w, r, workspaceID) {
+		return
+	}
+	projectID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "projectId"), "project id")
+	if !ok {
+		return
+	}
+	workspaceUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
+	if !ok {
+		return
+	}
+	project, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{ID: projectID, WorkspaceID: workspaceUUID})
+	if err != nil {
+		writeError(w, http.StatusNotFound, "project not found")
+		return
+	}
+	var req struct {
+		Repository    string `json:"repository"`
+		GitRef        string `json:"git_ref"`
+		CommitSHA     string `json:"commit_sha"`
+		CommitMessage string `json:"commit_message"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	owner, repo, valid := githubRepositoryParts(req.Repository)
+	if !valid || strings.TrimSpace(req.GitRef) == "" || !validGitCommitSHA(req.CommitSHA) || len(req.CommitMessage) > 4096 {
+		writeError(w, http.StatusUnprocessableEntity, "invalid deployment source revision")
+		return
+	}
+	repository := owner + "/" + repo
+	resources, err := h.Queries.ListProjectResourcesInWorkspace(r.Context(), db.ListProjectResourcesInWorkspaceParams{ProjectID: project.ID, WorkspaceID: project.WorkspaceID})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load project resources")
+		return
+	}
+	matched := false
+	for _, resource := range resources {
+		if resource.ResourceType != "github_repo" {
+			continue
+		}
+		var ref githubRepoRef
+		if json.Unmarshal(resource.ResourceRef, &ref) != nil {
+			continue
+		}
+		resourceOwner, resourceRepo, resourceValid := githubRepositoryParts(ref.URL)
+		resourceRef := githubSourceRef(ref.Ref)
+		if resourceRef == "" {
+			resourceRef = githubSourceRef(ref.DefaultBranchHint)
+		}
+		if resourceValid && strings.EqualFold(repository, resourceOwner+"/"+resourceRepo) &&
+			(resourceRef == "" || strings.EqualFold(resourceRef, githubSourceRef(req.GitRef))) {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		writeError(w, http.StatusUnprocessableEntity, "deployment source repository is not attached to this project")
+		return
+	}
+	stored, err := h.Queries.UpsertDeploymentSourceRevision(r.Context(), db.UpsertDeploymentSourceRevisionParams{
+		WorkspaceID:   project.WorkspaceID,
+		ProjectID:     project.ID,
+		Repository:    repository,
+		GitRef:        githubSourceRef(req.GitRef),
+		CommitSha:     strings.TrimSpace(req.CommitSHA),
+		CommitMessage: pgtype.Text{String: strings.TrimSpace(req.CommitMessage), Valid: strings.TrimSpace(req.CommitMessage) != ""},
+		DaemonID:      middleware.DaemonIDFromContext(r.Context()),
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to persist deployment source revision")
+		return
+	}
+	writeJSON(w, http.StatusOK, deploymentSourceRevisionResponse{
+		Repository: stored.Repository, GitRef: stored.GitRef, CommitSHA: stored.CommitSha, CommitMessage: stored.CommitMessage.String,
+	})
+}
+
 func (h *Handler) GetProjectDeploymentSourceRevision(w http.ResponseWriter, r *http.Request) {
 	project, ok := h.loadProjectForResource(w, r, chi.URLParam(r, "id"))
 	if !ok {
@@ -263,24 +386,14 @@ func (h *Handler) GetProjectDeploymentSourceRevision(w http.ResponseWriter, r *h
 		writeError(w, http.StatusUnprocessableEntity, "source revision unavailable")
 		return
 	}
-	for _, resource := range resources {
-		if resource.ResourceType != "local_directory" || resource.WorkspaceID != project.WorkspaceID {
-			continue
-		}
-		var localRef localDirectoryRef
-		if json.Unmarshal(resource.ResourceRef, &localRef) != nil {
-			continue
-		}
-		if revision, localErr := resolveLocalGitHubSourceRevision(
-			r.Context(),
-			strings.TrimSpace(localRef.LocalPath),
-			owner,
-			repo,
-			requestedRef,
-		); localErr == nil {
-			writeJSON(w, http.StatusOK, deploymentSourceRevisionResponse(revision))
-			return
-		}
+	stored, storedErr := h.Queries.GetDeploymentSourceRevision(r.Context(), db.GetDeploymentSourceRevisionParams{
+		WorkspaceID: project.WorkspaceID, ProjectID: project.ID, Repository: owner + "/" + repo,
+	})
+	if storedErr == nil && (requestedRef == "" || strings.EqualFold(githubSourceRef(stored.GitRef), githubSourceRef(requestedRef))) {
+		writeJSON(w, http.StatusOK, deploymentSourceRevisionResponse{
+			Repository: stored.Repository, GitRef: stored.GitRef, CommitSHA: stored.CommitSha, CommitMessage: stored.CommitMessage.String,
+		})
+		return
 	}
 
 	client := &http.Client{Timeout: 15 * time.Second}
