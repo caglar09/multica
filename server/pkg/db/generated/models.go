@@ -1310,6 +1310,19 @@ type DeploymentProviderConnection struct {
 	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
 }
 
+type DeploymentSourceRevision struct {
+	ID            pgtype.UUID        `json:"id"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	ProjectID     pgtype.UUID        `json:"project_id"`
+	Repository    string             `json:"repository"`
+	GitRef        string             `json:"git_ref"`
+	CommitSha     string             `json:"commit_sha"`
+	CommitMessage pgtype.Text        `json:"commit_message"`
+	DaemonID      string             `json:"daemon_id"`
+	ObservedAt    pgtype.Timestamptz `json:"observed_at"`
+	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+}
+
 type DeploymentTarget struct {
 	ID           pgtype.UUID        `json:"id"`
 	WorkspaceID  pgtype.UUID        `json:"workspace_id"`

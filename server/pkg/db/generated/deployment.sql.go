@@ -501,6 +501,35 @@ func (q *Queries) GetDeploymentProviderConnection(ctx context.Context, arg GetDe
 	return i, err
 }
 
+const getDeploymentSourceRevision = `-- name: GetDeploymentSourceRevision :one
+SELECT id, workspace_id, project_id, repository, git_ref, commit_sha, commit_message, daemon_id, observed_at, updated_at FROM deployment_source_revision
+WHERE workspace_id = $1 AND project_id = $2 AND repository = $3
+`
+
+type GetDeploymentSourceRevisionParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	ProjectID   pgtype.UUID `json:"project_id"`
+	Repository  string      `json:"repository"`
+}
+
+func (q *Queries) GetDeploymentSourceRevision(ctx context.Context, arg GetDeploymentSourceRevisionParams) (DeploymentSourceRevision, error) {
+	row := q.db.QueryRow(ctx, getDeploymentSourceRevision, arg.WorkspaceID, arg.ProjectID, arg.Repository)
+	var i DeploymentSourceRevision
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ProjectID,
+		&i.Repository,
+		&i.GitRef,
+		&i.CommitSha,
+		&i.CommitMessage,
+		&i.DaemonID,
+		&i.ObservedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getDeploymentTarget = `-- name: GetDeploymentTarget :one
 SELECT id, workspace_id, connection_id, name, environment, external_id, config, created_at, updated_at FROM deployment_target WHERE workspace_id = $1 AND id = $2
 `
@@ -883,6 +912,57 @@ func (q *Queries) UpdateDeploymentTarget(ctx context.Context, arg UpdateDeployme
 		&i.ExternalID,
 		&i.Config,
 		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const upsertDeploymentSourceRevision = `-- name: UpsertDeploymentSourceRevision :one
+INSERT INTO deployment_source_revision (
+    workspace_id, project_id, repository, git_ref, commit_sha,
+    commit_message, daemon_id, observed_at, updated_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, now(), now())
+ON CONFLICT (workspace_id, project_id, repository) DO UPDATE SET
+    git_ref = EXCLUDED.git_ref,
+    commit_sha = EXCLUDED.commit_sha,
+    commit_message = EXCLUDED.commit_message,
+    daemon_id = EXCLUDED.daemon_id,
+    observed_at = EXCLUDED.observed_at,
+    updated_at = now()
+RETURNING id, workspace_id, project_id, repository, git_ref, commit_sha, commit_message, daemon_id, observed_at, updated_at
+`
+
+type UpsertDeploymentSourceRevisionParams struct {
+	WorkspaceID   pgtype.UUID `json:"workspace_id"`
+	ProjectID     pgtype.UUID `json:"project_id"`
+	Repository    string      `json:"repository"`
+	GitRef        string      `json:"git_ref"`
+	CommitSha     string      `json:"commit_sha"`
+	CommitMessage pgtype.Text `json:"commit_message"`
+	DaemonID      string      `json:"daemon_id"`
+}
+
+func (q *Queries) UpsertDeploymentSourceRevision(ctx context.Context, arg UpsertDeploymentSourceRevisionParams) (DeploymentSourceRevision, error) {
+	row := q.db.QueryRow(ctx, upsertDeploymentSourceRevision,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.Repository,
+		arg.GitRef,
+		arg.CommitSha,
+		arg.CommitMessage,
+		arg.DaemonID,
+	)
+	var i DeploymentSourceRevision
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ProjectID,
+		&i.Repository,
+		&i.GitRef,
+		&i.CommitSha,
+		&i.CommitMessage,
+		&i.DaemonID,
+		&i.ObservedAt,
 		&i.UpdatedAt,
 	)
 	return i, err

@@ -2,54 +2,14 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
-
-func runTestGit(t *testing.T, repoPath string, args ...string) string {
-	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", repoPath}, args...)...)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, output)
-	}
-	return string(output)
-}
-
-func TestResolveLocalGitHubSourceRevisionUsesMatchingOrigin(t *testing.T) {
-	repoPath := t.TempDir()
-	runTestGit(t, repoPath, "init", "-b", "main")
-	runTestGit(t, repoPath, "config", "user.email", "test@example.com")
-	runTestGit(t, repoPath, "config", "user.name", "Test User")
-	if err := os.WriteFile(filepath.Join(repoPath, "README.md"), []byte("clock-time\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	runTestGit(t, repoPath, "add", "README.md")
-	runTestGit(t, repoPath, "commit", "-m", "fix: deploy clock-time")
-	runTestGit(t, repoPath, "remote", "add", "origin", "git@github.com:caglar09/clock-time.git")
-
-	wantSHA := runTestGit(t, repoPath, "rev-parse", "HEAD")
-	revision, err := resolveLocalGitHubSourceRevision(
-		context.Background(), repoPath, "caglar09", "clock-time", "main",
-	)
-	if err != nil {
-		t.Fatalf("resolve local source revision: %v", err)
-	}
-	if revision.Repository != "caglar09/clock-time" || revision.GitRef != "main" {
-		t.Fatalf("revision identity = %+v", revision)
-	}
-	if revision.CommitSHA != strings.TrimSpace(wantSHA) {
-		t.Fatalf("commit SHA = %q, want %q", revision.CommitSHA, strings.TrimSpace(wantSHA))
-	}
-	if revision.CommitMessage != "fix: deploy clock-time" {
-		t.Fatalf("commit message = %q", revision.CommitMessage)
-	}
-}
 
 func TestFetchGitHubSourceRevisionResolvesSelectedBranchHead(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -87,4 +47,70 @@ func TestFetchGitHubSourceRevisionResolvesSelectedBranchHead(t *testing.T) {
 	if revision.CommitMessage != "fix: deploy clock-time" {
 		t.Fatalf("commit message = %q", revision.CommitMessage)
 	}
+}
+
+func TestReportDaemonDeploymentSourceRevision_PersistsPrivateRepoRevision(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	projectID := dbfx.Project(t, "Private deployment source")
+	dbfx.Insert(t, "project_resource", testutil.Cols{
+		"project_id": projectID, "workspace_id": testWorkspaceID, "resource_type": "github_repo",
+		"resource_ref": `{"url":"https://github.com/acme/private-app.git","ref":"main"}`, "position": 0,
+	})
+
+	req := withURLParams(newDaemonTokenRequest(http.MethodPost, "/api/daemon/workspaces/"+testWorkspaceID+"/projects/"+projectID+"/deployment-source-revision", map[string]string{
+		"repository": "acme/private-app", "git_ref": "main", "commit_sha": "0123456789abcdef0123456789abcdef01234567", "commit_message": "publish private source",
+	}, testWorkspaceID, "daemon-private-repo"), "workspaceId", testWorkspaceID, "projectId", projectID)
+	w := testutil.Call(t, testHandler.ReportDaemonDeploymentSourceRevision, req).Want(http.StatusOK)
+	var response deploymentSourceRevisionResponse
+	if err := json.Unmarshal([]byte(w.Body.String()), &response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if response.Repository != "acme/private-app" || response.GitRef != "main" || response.CommitSHA != "0123456789abcdef0123456789abcdef01234567" {
+		t.Fatalf("response = %+v", response)
+	}
+	stored, err := testHandler.Queries.GetDeploymentSourceRevision(context.Background(), db.GetDeploymentSourceRevisionParams{
+		WorkspaceID: parseUUID(testWorkspaceID), ProjectID: parseUUID(projectID), Repository: "acme/private-app",
+	})
+	if err != nil {
+		t.Fatalf("load persisted revision: %v", err)
+	}
+	if stored.CommitSha != response.CommitSHA || stored.DaemonID != "daemon-private-repo" {
+		t.Fatalf("stored revision = %+v", stored)
+	}
+	if sources := testHandler.daemonDeploymentSources(context.Background(), testWorkspaceID); len(sources) != 1 || sources[0].ProjectID != projectID || sources[0].Repository != "https://github.com/acme/private-app.git" || sources[0].GitRef != "main" {
+		t.Fatalf("daemon deployment sources = %+v", sources)
+	}
+	previousBase := githubAPIBase
+	githubAPIBase = "http://127.0.0.1:1"
+	t.Cleanup(func() { githubAPIBase = previousBase })
+	getReq := withURLParam(newRequestAs(testUserID, http.MethodGet, "/api/projects/"+projectID+"/deployment-source-revision", nil), "id", projectID)
+	getResponse := testutil.Call(t, testHandler.GetProjectDeploymentSourceRevision, getReq).Want(http.StatusOK)
+	var resolved deploymentSourceRevisionResponse
+	if err := json.Unmarshal([]byte(getResponse.Body.String()), &resolved); err != nil {
+		t.Fatalf("decode resolved response: %v", err)
+	}
+	if resolved.CommitSHA != response.CommitSHA || resolved.Repository != response.Repository {
+		t.Fatalf("resolved response = %+v", resolved)
+	}
+
+	wrongRef := withURLParams(newDaemonTokenRequest(http.MethodPost, "/api/daemon/workspaces/"+testWorkspaceID+"/projects/"+projectID+"/deployment-source-revision", map[string]string{
+		"repository": "acme/private-app", "git_ref": "release", "commit_sha": "abcdef0123456789abcdef0123456789abcdef01",
+	}, testWorkspaceID, "daemon-private-repo"), "workspaceId", testWorkspaceID, "projectId", projectID)
+	testutil.Call(t, testHandler.ReportDaemonDeploymentSourceRevision, wrongRef).Want(http.StatusUnprocessableEntity)
+}
+
+func TestReportDaemonDeploymentSourceRevision_RejectsCrossWorkspaceProject(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	foreignWorkspaceID := dbfx.Insert(t, "workspace", testutil.Cols{
+		"name": "Foreign deployment workspace", "slug": "foreign-deployment-source", "description": "", "issue_prefix": "FDS",
+	})
+	foreignProjectID := dbfx.Project(t, "Foreign deployment project", testutil.Cols{"workspace_id": foreignWorkspaceID})
+	req := withURLParams(newDaemonTokenRequest(http.MethodPost, "/api/daemon/workspaces/"+testWorkspaceID+"/projects/"+foreignProjectID+"/deployment-source-revision", map[string]string{
+		"repository": "acme/private-app", "git_ref": "main", "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+	}, testWorkspaceID, "daemon-private-repo"), "workspaceId", testWorkspaceID, "projectId", foreignProjectID)
+	testutil.Call(t, testHandler.ReportDaemonDeploymentSourceRevision, req).Want(http.StatusNotFound)
 }

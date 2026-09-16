@@ -26,6 +26,24 @@ RETURNING *;
 -- name: ListDeploymentTargets :many
 SELECT * FROM deployment_target WHERE workspace_id = $1 ORDER BY created_at DESC;
 
+-- name: UpsertDeploymentSourceRevision :one
+INSERT INTO deployment_source_revision (
+    workspace_id, project_id, repository, git_ref, commit_sha,
+    commit_message, daemon_id, observed_at, updated_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, now(), now())
+ON CONFLICT (workspace_id, project_id, repository) DO UPDATE SET
+    git_ref = EXCLUDED.git_ref,
+    commit_sha = EXCLUDED.commit_sha,
+    commit_message = EXCLUDED.commit_message,
+    daemon_id = EXCLUDED.daemon_id,
+    observed_at = EXCLUDED.observed_at,
+    updated_at = now()
+RETURNING *;
+
+-- name: GetDeploymentSourceRevision :one
+SELECT * FROM deployment_source_revision
+WHERE workspace_id = $1 AND project_id = $2 AND repository = $3;
+
 -- name: GetDeploymentTarget :one
 SELECT * FROM deployment_target WHERE workspace_id = $1 AND id = $2;
 
