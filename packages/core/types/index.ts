@@ -394,6 +394,7 @@ export type {
   VercelTargetConfig,
   DeploymentTarget,
   DeploymentOperation,
+  DeploymentLogResult,
   DeploymentSourceRevision,
   DiscoveredVercelProject,
   DeploymentRecipe,

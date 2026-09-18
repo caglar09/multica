@@ -235,6 +235,7 @@ import type {
   CreateDeploymentConnectionInput,
   DeploymentTarget,
   DeploymentOperation,
+  DeploymentLogResult,
   DeploymentSourceRevision,
   DiscoveredVercelProject,
   CreateDeploymentTargetInput,
@@ -444,6 +445,8 @@ import {
   IssueViewPreferenceSchema,
   DeploymentProviderConnectionSchema,
   EMPTY_DEPLOYMENT_PROVIDER_CONNECTION,
+  DeploymentLogResultSchema,
+  EMPTY_DEPLOYMENT_LOG_RESULT,
   EMPTY_ISSUE_VIEW_PREFERENCE,
   EMPTY_PLUGIN_INSTALLATION,
   EMPTY_WORKSPACE_MCP_SERVER,
@@ -3962,6 +3965,24 @@ export class ApiClient {
   ): Promise<DeploymentOperation> {
     return this.fetch<DeploymentOperation>(
       `/api/workspaces/${wsId}/deployment-operations/${operationId}`,
+    );
+  }
+
+  async getDeploymentLogs(
+    wsId: string,
+    operationId: string,
+  ): Promise<DeploymentLogResult> {
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${wsId}/deployment-operations/${operationId}/logs`,
+    );
+    return parseWithFallback(
+      raw,
+      DeploymentLogResultSchema,
+      EMPTY_DEPLOYMENT_LOG_RESULT,
+      {
+        endpoint:
+          "GET /api/workspaces/{workspaceID}/deployment-operations/{operationID}/logs",
+      },
     );
   }
 

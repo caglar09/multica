@@ -1644,6 +1644,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/deployment-targets/{targetId}", h.GetDeploymentTarget)
 					r.Get("/deployment-targets/{targetId}/operations", h.ListDeploymentOperations)
 					r.Get("/deployment-operations/{operationId}", h.GetDeploymentOperation)
+					r.Get("/deployment-operations/{operationId}/logs", h.GetDeploymentLogs)
 					r.Post("/deployment-operations/{operationId}/cancel", h.CancelDeployment)
 					r.Post("/deployment-targets", h.CreateDeploymentTarget)
 					r.Put("/deployment-targets/{targetId}", h.UpdateDeploymentTarget)

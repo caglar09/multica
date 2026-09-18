@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { deploymentKeys } from "@multica/core/deployments/queries";
 import { renderWithI18n } from "../test/i18n";
 import { ProjectDeploymentsSection } from "./components/project-deployments-section";
 import type {
@@ -130,6 +131,30 @@ describe("ProjectDeploymentsSection", () => {
       "href",
       "https://vercel.com/team/web-app/deployments/dpl_1",
     );
+  });
+
+  it("loads deployment history for attached targets", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    client.setQueryData(
+      deploymentKeys.operations("ws-test", "tgt_prod"),
+      mockOperations,
+    );
+
+    renderWithI18n(
+      <QueryClientProvider client={client}>
+        <ProjectDeploymentsSection
+          projectId="p_1"
+          targets={[mockTargets[1]!]}
+          repository="https://github.com/caglar09/clock-time"
+          currentGitRef="main"
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByTestId("deployment-operations-list")).toBeInTheDocument();
+    expect(screen.getByTestId("deployment-detail-card")).toBeInTheDocument();
   });
 
   it("triggers preview deployment immediately without modal", async () => {

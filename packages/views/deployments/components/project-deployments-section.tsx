@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { Button } from "@multica/ui/components/ui/button";
 import { Badge } from "@multica/ui/components/ui/badge";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
 import type {
   DeploymentOperation,
@@ -37,6 +37,7 @@ import {
   deploymentConnectionsOptions,
   discoveredVercelProjectsOptions,
   deploymentSourceRevisionOptions,
+  deploymentOperationsOptions,
 } from "@multica/core/deployments/queries";
 import { projectResourcesOptions } from "@multica/core/projects";
 import { useT } from "../../i18n";
@@ -45,6 +46,7 @@ import { VercelTargetAttachDialog } from "./vercel-target-attach-dialog";
 import { ProductionDeployConfirmDialog } from "./production-deploy-confirm-dialog";
 import { PromoteDeploymentConfirmDialog } from "./promote-deployment-confirm-dialog";
 import { RollbackDeploymentConfirmDialog } from "./rollback-deployment-confirm-dialog";
+import { DeploymentLogsDialog } from "./deployment-logs-dialog";
 
 export interface ProjectDeploymentsSectionProps {
   projectId: string;
@@ -121,7 +123,27 @@ export function ProjectDeploymentsSection({
   });
   const connections = propConnections ?? queriedConnections.data ?? [];
 
-  const operations = propOperations ?? [];
+  const operationQueries = useQueries({
+    queries: propOperations
+      ? []
+      : targets.map((target) => ({
+          ...deploymentOperationsOptions(wsId, target.id),
+          refetchInterval: (query: { state: { data?: DeploymentOperation[] } }) =>
+            query.state.data?.some((operation) =>
+              ["queued", "dispatching", "building", "deploying", "running", "retry_wait"].includes(
+                operation.status,
+              ),
+            )
+              ? 3_000
+              : false,
+        })),
+  });
+  const operations = (
+    propOperations ?? operationQueries.flatMap((query) => query.data ?? [])
+  ).toSorted(
+    (a, b) =>
+      new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+  );
 
   const [attachOpen, setAttachOpen] = useState(false);
   const [confirmTarget, setConfirmTarget] = useState<DeploymentTarget | null>(
@@ -135,6 +157,9 @@ export function ProjectDeploymentsSection({
     operation: DeploymentOperation;
     target?: DeploymentTarget;
   } | null>(null);
+  const [logsOperation, setLogsOperation] = useState<DeploymentOperation | null>(
+    null,
+  );
 
   const createTargetMutation = useCreateDeploymentTarget();
   const createProviderTargetMutation = useCreateDeploymentProviderTarget();
@@ -267,6 +292,9 @@ export function ProjectDeploymentsSection({
           >
             {targets.map((target) => {
               const isProd = target.environment === "production";
+              const targetCapabilities = connections.find(
+                (connection) => connection.id === target.connection_id,
+              )?.capabilities;
               const targetOps = operations.filter(
                 (op) => op.target_id === target.id,
               );
@@ -343,6 +371,7 @@ export function ProjectDeploymentsSection({
                         onClick={() => handleTriggerDeploy(target)}
                         disabled={
                           !deploymentSourceAvailable(target) ||
+                          targetCapabilities?.trigger === false ||
                           triggerDeployMutation.isPending
                         }
                         className="gap-1.5 h-8 text-xs font-medium"
@@ -394,11 +423,16 @@ export function ProjectDeploymentsSection({
           >
             {operations.map((op) => {
               const matchedTarget = targets.find((t) => t.id === op.target_id);
+              const capabilities = connections.find(
+                (connection) =>
+                  connection.id === matchedTarget?.connection_id,
+              )?.capabilities;
               return (
                 <DeploymentDetailCard
                   key={op.id}
                   operation={op}
                   target={matchedTarget}
+                  capabilities={capabilities}
                   onTriggerRedeploy={handleTriggerDeploy}
                   onPromote={(candidateOp, t) =>
                     setPromoteCandidate({ operation: candidateOp, target: t })
@@ -407,6 +441,7 @@ export function ProjectDeploymentsSection({
                     setRollbackCandidate({ operation: targetOp, target: t })
                   }
                   onCancel={(cancelOp) => cancelMutation.mutate(cancelOp.id)}
+                  onViewLogs={setLogsOperation}
                 />
               );
             })}
@@ -488,6 +523,13 @@ export function ProjectDeploymentsSection({
             });
             setRollbackCandidate(null);
           }}
+        />
+      ) : null}
+
+      {logsOperation ? (
+        <DeploymentLogsDialog
+          operation={logsOperation}
+          onClose={() => setLogsOperation(null)}
         />
       ) : null}
     </div>

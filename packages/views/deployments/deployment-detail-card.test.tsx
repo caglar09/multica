@@ -34,6 +34,7 @@ describe("DeploymentDetailCard", () => {
     status: "ready",
     attempt_count: 1,
     max_attempts: 3,
+    provider_operation_id: "dpl_ready123",
     request: {
       git_ref: "refs/heads/main",
       commit_sha: "c82e4ff816e642c2907b6953e19cb9",
@@ -101,6 +102,38 @@ describe("DeploymentDetailCard", () => {
     );
     expect(dashboardLink).toHaveAttribute("target", "_blank");
     expect(dashboardLink).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("normalizes provider deployment hostnames to HTTPS URLs", () => {
+    renderWithI18n(
+      <DeploymentDetailCard
+        operation={{
+          ...mockReadyOperation,
+          evidence: { deployment_url: "my-web-app.vercel.app" },
+        }}
+        target={mockTarget}
+      />,
+    );
+
+    expect(screen.getByTestId("external-deployment-url")).toHaveAttribute(
+      "href",
+      "https://my-web-app.vercel.app",
+    );
+  });
+
+  it("opens provider logs when supported", async () => {
+    const user = userEvent.setup();
+    const onViewLogs = vi.fn();
+    renderWithI18n(
+      <DeploymentDetailCard
+        operation={mockReadyOperation}
+        target={mockTarget}
+        onViewLogs={onViewLogs}
+      />,
+    );
+
+    await user.click(screen.getByTestId("deployment-logs-button"));
+    expect(onViewLogs).toHaveBeenCalledWith(mockReadyOperation);
   });
 
   it("builds the source revision link from the target repository", () => {

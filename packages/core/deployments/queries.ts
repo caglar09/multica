@@ -5,6 +5,7 @@ import type {
   DiscoveredVercelProject,
   DeploymentTarget,
   DeploymentOperation,
+  DeploymentLogResult,
   DeploymentSourceRevision,
 } from "../types/deployment";
 
@@ -27,6 +28,8 @@ export const deploymentKeys = {
     [...deploymentKeys.all(wsId), "operations", targetId] as const,
   operation: (wsId: string, operationId: string) =>
     [...deploymentKeys.all(wsId), "operations", "detail", operationId] as const,
+  logs: (wsId: string, operationId: string) =>
+    [...deploymentKeys.all(wsId), "operations", operationId, "logs"] as const,
   sourceRevision: (wsId: string, projectId: string) =>
     [...deploymentKeys.all(wsId), "source-revision", projectId] as const,
 };
@@ -81,6 +84,14 @@ export function deploymentOperationDetailOptions(
   return queryOptions<DeploymentOperation>({
     queryKey: deploymentKeys.operation(wsId, operationId),
     queryFn: () => api.getDeploymentOperation(wsId, operationId),
+    enabled: !!wsId && !!operationId,
+  });
+}
+
+export function deploymentLogsOptions(wsId: string, operationId: string) {
+  return queryOptions<DeploymentLogResult>({
+    queryKey: deploymentKeys.logs(wsId, operationId),
+    queryFn: () => api.getDeploymentLogs(wsId, operationId),
     enabled: !!wsId && !!operationId,
   });
 }
