@@ -436,9 +436,6 @@ func validateDeploymentSourceRevision(target deployment.Target, req deploymentAc
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(req.CommitSHA) == "" {
-		return errors.New("commit_sha is required")
-	}
 	if strings.TrimSpace(req.GitRef) == "" {
 		return errors.New("git_ref is required")
 	}
@@ -1186,7 +1183,12 @@ func (h *Handler) TriggerDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	requestBody := mustJSON(map[string]any{"action": action, "repository": req.Repository, "git_ref": req.GitRef, "commit_sha": req.CommitSHA, "commit_message": req.CommitMessage, "environment": environment, "target_name": target.Name, "approval_reference": req.ApprovalReference})
-	operation, created, err := h.deploymentRepository().CreateOperation(r.Context(), deployment.CreateOperationInput{ID: uuid.New(), WorkspaceID: target.WorkspaceID, TargetID: target.ID, Action: action, IdempotencyKey: r.Header.Get("Idempotency-Key"), SourceRevision: req.CommitSHA, Environment: environment, OperationKind: action, ApprovalReference: req.ApprovalReference, MaxAttempts: 3, Request: requestBody})
+	operationID := uuid.New()
+	sourceRevision := strings.TrimSpace(req.CommitSHA)
+	if sourceRevision == "" {
+		sourceRevision = "ref:" + normalizeDeploymentRef(req.GitRef) + "@" + operationID.String()
+	}
+	operation, created, err := h.deploymentRepository().CreateOperation(r.Context(), deployment.CreateOperationInput{ID: operationID, WorkspaceID: target.WorkspaceID, TargetID: target.ID, Action: action, IdempotencyKey: r.Header.Get("Idempotency-Key"), SourceRevision: sourceRevision, Environment: environment, OperationKind: action, ApprovalReference: req.ApprovalReference, MaxAttempts: 3, Request: requestBody})
 	if err != nil {
 		writeDeploymentRepositoryError(w, err)
 		return
@@ -1276,7 +1278,7 @@ func (h *Handler) resolveDeploymentTrigger(ctx context.Context, operation deploy
 	return provider, deployment.DeploymentRequest{
 		WorkspaceID: operation.WorkspaceID, OperationID: operation.ID, TargetID: operation.TargetID,
 		ExternalTarget: deploymentRemoteTarget(target), IdempotencyKey: operation.IdempotencyKey,
-		Environment: operation.Environment, CommitSHA: operation.SourceRevision, Branch: saved.GitRef,
+		Environment: operation.Environment, CommitSHA: saved.CommitSHA, Branch: saved.GitRef,
 		CommitMessage: saved.CommitMessage, Credentials: creds, Config: append(json.RawMessage(nil), target.Config...),
 	}, nil
 }

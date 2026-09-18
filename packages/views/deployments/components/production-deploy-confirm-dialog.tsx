@@ -67,7 +67,7 @@ export function ProductionDeployConfirmDialog({
     }
   };
 
-  const shortSha = commitSha.slice(0, 7);
+  const sourceRevision = commitSha.slice(0, 7) || gitRef;
 
   return (
     <Dialog
@@ -104,7 +104,7 @@ export function ProductionDeployConfirmDialog({
           <AlertTriangle className="size-4 text-red-600 dark:text-red-400" />
           <AlertDescription className="text-xs font-medium leading-relaxed">
             {t(($) => $.deployments.prod_confirm_alert, {
-              sha: shortSha,
+              sha: sourceRevision,
               target: targetName,
             })}
           </AlertDescription>
@@ -145,7 +145,8 @@ export function ProductionDeployConfirmDialog({
               {t(($) => $.deployments.prod_confirm_git_ref)}
             </span>
             <span className="font-mono font-semibold text-foreground">
-              {gitRef} ({shortSha})
+              {gitRef}
+              {commitSha ? ` (${sourceRevision})` : ""}
             </span>
           </div>
 

@@ -104,9 +104,16 @@ export function ProjectDeploymentsSection({
   const sourceGitRef = currentGitRef ?? sourceRevision?.git_ref;
   const sourceCommitMessage =
     currentCommitMessage ?? sourceRevision?.commit_message;
-  const sourceRevisionAvailable = Boolean(
-    sourceCommitSha?.trim() && sourceGitRef?.trim() && repository?.trim(),
-  );
+  const deploymentSource = (target: DeploymentTarget) => ({
+    repository: repository?.trim() || target.config?.repository?.trim(),
+    gitRef: sourceGitRef?.trim() || target.config?.default_branch?.trim(),
+    commitSha: sourceCommitSha?.trim(),
+    commitMessage: sourceCommitMessage,
+  });
+  const deploymentSourceAvailable = (target: DeploymentTarget) => {
+    const source = deploymentSource(target);
+    return Boolean(source.repository && source.gitRef);
+  };
 
   const queriedConnections = useQuery({
     ...deploymentConnectionsOptions(wsId),
@@ -153,16 +160,17 @@ export function ProjectDeploymentsSection({
     propDiscoveredProjects ?? queriedDiscoveredProjects.data ?? [];
 
   const handleTriggerDeploy = (target: DeploymentTarget) => {
-    if (!sourceRevisionAvailable || !sourceCommitSha || !sourceGitRef) return;
+    const source = deploymentSource(target);
+    if (!source.repository || !source.gitRef) return;
     if (target.environment === "production") {
       setConfirmTarget(target);
     } else {
       triggerDeployMutation.mutate({
         target_id: target.id,
-        repository: repository || target.config?.repository,
-        commit_sha: sourceCommitSha,
-        git_ref: sourceGitRef,
-        commit_message: sourceCommitMessage,
+        repository: source.repository,
+        commit_sha: source.commitSha,
+        git_ref: source.gitRef,
+        commit_message: source.commitMessage,
         environment: target.environment,
       });
     }
@@ -170,13 +178,14 @@ export function ProjectDeploymentsSection({
 
   const handleConfirmProductionDeploy = async (approvalReference: string) => {
     if (!confirmTarget) return;
-    if (!sourceRevisionAvailable || !sourceCommitSha || !sourceGitRef) return;
+    const source = deploymentSource(confirmTarget);
+    if (!source.repository || !source.gitRef) return;
     await triggerDeployMutation.mutateAsync({
       target_id: confirmTarget.id,
-      repository: repository || confirmTarget.config?.repository,
-      commit_sha: sourceCommitSha,
-      git_ref: sourceGitRef,
-      commit_message: sourceCommitMessage,
+      repository: source.repository,
+      commit_sha: source.commitSha,
+      git_ref: source.gitRef,
+      commit_message: source.commitMessage,
       environment: "production",
       approval_reference: approvalReference,
     });
@@ -215,7 +224,7 @@ export function ProjectDeploymentsSection({
           <span>{t(($) => $.deployments.attach_vercel)}</span>
         </Button>
       </div>
-      {!sourceRevisionAvailable ? (
+      {!targets.some(deploymentSourceAvailable) ? (
         <p
           className="text-sm text-muted-foreground"
           data-testid="source-revision-unavailable"
@@ -332,7 +341,10 @@ export function ProjectDeploymentsSection({
                         size="sm"
                         variant={isProd ? "destructive" : "default"}
                         onClick={() => handleTriggerDeploy(target)}
-                        disabled={!sourceRevisionAvailable || triggerDeployMutation.isPending}
+                        disabled={
+                          !deploymentSourceAvailable(target) ||
+                          triggerDeployMutation.isPending
+                        }
                         className="gap-1.5 h-8 text-xs font-medium"
                         data-testid={`trigger-deploy-${target.id}`}
                       >
@@ -416,7 +428,7 @@ export function ProjectDeploymentsSection({
       />
 
       {/* Production Confirmation Modal */}
-      {confirmTarget ? (
+      {confirmTarget && deploymentSourceAvailable(confirmTarget) ? (
         <ProductionDeployConfirmDialog
           open={!!confirmTarget}
           onOpenChange={(open) => {
@@ -425,9 +437,9 @@ export function ProjectDeploymentsSection({
           targetName={confirmTarget.name}
           providerName={t(($) => $.deployments.default_provider_name)}
           teamSlug={confirmTarget.config?.team_slug}
-          commitSha={sourceCommitSha ?? ""}
-          gitRef={sourceGitRef}
-          commitMessage={sourceCommitMessage}
+          commitSha={deploymentSource(confirmTarget).commitSha ?? ""}
+          gitRef={deploymentSource(confirmTarget).gitRef ?? ""}
+          commitMessage={deploymentSource(confirmTarget).commitMessage}
           environment="production"
           onConfirm={handleConfirmProductionDeploy}
         />

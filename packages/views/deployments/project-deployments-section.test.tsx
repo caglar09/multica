@@ -229,6 +229,41 @@ describe("ProjectDeploymentsSection", () => {
     expect(mockMutateTrigger).not.toHaveBeenCalled();
   });
 
+  it("deploys the target branch when an exact commit is unavailable", async () => {
+    const user = userEvent.setup();
+    mockMutateTrigger.mockClear();
+    const target: DeploymentTarget = {
+      ...mockTargets[0]!,
+      config: {
+        ...mockTargets[0]!.config,
+        repository: "https://github.com/caglar09/clock-time.git",
+        default_branch: "main",
+      },
+    };
+
+    renderWithI18n(
+      <QueryClientProvider client={queryClient}>
+        <ProjectDeploymentsSection
+          projectId="p_1"
+          targets={[target]}
+          operations={[]}
+        />
+      </QueryClientProvider>,
+    );
+
+    const trigger = screen.getByTestId("trigger-deploy-tgt_preview");
+    expect(trigger).toBeEnabled();
+    await user.click(trigger);
+
+    expect(mockMutateTrigger).toHaveBeenCalledWith(
+      expect.objectContaining({
+        repository: "https://github.com/caglar09/clock-time.git",
+        git_ref: "main",
+        commit_sha: undefined,
+      }),
+    );
+  });
+
   it("unlinks a target only after confirmation", async () => {
     const user = userEvent.setup();
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);

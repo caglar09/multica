@@ -324,6 +324,33 @@ func TestDeploymentRejectsSourceRevisionFromDifferentRepository(t *testing.T) {
 	}
 }
 
+func TestDeploymentAcceptsVerifiedTargetBranchWithoutCommitSHA(t *testing.T) {
+	h, repo, _, mockDB, workspaceID, connection := newTargetFlowFixture(t)
+	target, err := repo.CreateTarget(context.Background(), deployment.CreateTargetInput{
+		ID: uuid.New(), WorkspaceID: workspaceID, ConnectionID: connection.ID, Name: "Clock time", Environment: "preview",
+		ExternalID: stringPtr("remote-1"), Config: json.RawMessage(`{"repository":"caglar09/clock-time","default_branch":"main"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := targetRequest(t, http.MethodPost, "/api/workspaces/"+workspaceID.String()+"/deployment-targets/"+target.ID.String()+"/deploy", map[string]any{
+		"repository": "https://github.com/caglar09/clock-time.git", "git_ref": "main",
+	}, workspaceID, "member", mockDB)
+	req = withChiURLParams(req, map[string]string{"id": workspaceID.String(), "targetId": target.ID.String()})
+	rec := httptest.NewRecorder()
+	h.TriggerDeployment(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("branch deploy status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	operations, err := repo.ListOperations(context.Background(), workspaceID.String(), target.ID.String())
+	if err != nil || len(operations) != 1 {
+		t.Fatalf("operations=%+v err=%v", operations, err)
+	}
+	if !strings.HasPrefix(operations[0].SourceRevision, "ref:main@") {
+		t.Fatalf("source revision = %q", operations[0].SourceRevision)
+	}
+}
+
 func TestDeploymentProviderTargetCreateCompensatesRemoteOnLocalFailure(t *testing.T) {
 	h, repo, fake, mockDB, workspaceID, connection := newTargetFlowFixture(t)
 	h.DeploymentRepository = &failingTargetRepository{MemoryRepository: repo, err: context.DeadlineExceeded}
