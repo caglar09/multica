@@ -124,6 +124,7 @@ export interface DeploymentOperation {
   };
   evidence: {
     url?: string;
+    deployment_url?: string;
     inspector_url?: string;
     deployment_id?: string;
     build_time_ms?: number;
@@ -133,6 +134,12 @@ export interface DeploymentOperation {
   last_error?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface DeploymentLogResult {
+  logs: string[];
+  next_token?: string;
+  completed: boolean;
 }
 
 export interface DeploymentSourceRevision {

@@ -68,6 +68,7 @@ export interface DeploymentDetailCardProps {
     target?: DeploymentTarget,
   ) => void;
   onCancel?: (operation: DeploymentOperation) => void;
+  onViewLogs?: (operation: DeploymentOperation) => void;
   className?: string;
 }
 
@@ -79,6 +80,7 @@ export function DeploymentDetailCard({
   onPromote,
   onRollback,
   onCancel,
+  onViewLogs,
   className,
 }: DeploymentDetailCardProps) {
   const { t } = useT("projects");
@@ -122,7 +124,13 @@ export function DeploymentDetailCard({
   const canCancel = effectiveCapabilities.cancel !== false && isActive;
 
   // External Links & Source Revision
-  const deploymentUrl = operation.evidence?.url;
+  const rawDeploymentUrl =
+    operation.evidence?.deployment_url || operation.evidence?.url;
+  const deploymentUrl = rawDeploymentUrl
+    ? /^https?:\/\//i.test(rawDeploymentUrl)
+      ? rawDeploymentUrl
+      : `https://${rawDeploymentUrl}`
+    : undefined;
   const dashboardUrl =
     operation.evidence?.inspector_url ||
     (target?.config?.project_name
@@ -347,6 +355,21 @@ export function DeploymentDetailCard({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {effectiveCapabilities.logs === true &&
+            operation.provider_operation_id &&
+            onViewLogs ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => onViewLogs(operation)}
+                className="h-7 gap-1.5 text-xs font-normal text-muted-foreground hover:text-foreground"
+                data-testid="deployment-logs-button"
+              >
+                <Server className="size-3" />
+                <span>{t(($) => $.deployments.view_logs)}</span>
+              </Button>
+            ) : null}
+
             {/* Cancel Action (if active and supported) */}
             {canCancel ? (
               <Button

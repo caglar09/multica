@@ -56,7 +56,7 @@ func CanTransition(from, to OperationStatus) bool {
 	case StatusPending:
 		return to == StatusQueued || to == StatusFailed || to == StatusCancelled
 	case StatusQueued:
-		return to == StatusBuilding || to == StatusDispatching || to == StatusFailed || to == StatusCanceled || to == StatusCancelled
+		return to == StatusBuilding || to == StatusDeploying || to == StatusReady || to == StatusSucceeded || to == StatusDispatching || to == StatusFailed || to == StatusCanceled || to == StatusCancelled
 	case StatusBuilding:
 		return to == StatusDeploying || to == StatusReady || to == StatusSucceeded || to == StatusFailed || to == StatusCancelled
 	case StatusDeploying:

@@ -364,6 +364,39 @@ func TestVercelProviderGetsAndMapsDeploymentStatus(t *testing.T) {
 	}
 }
 
+func TestVercelProviderGetsRedactedDeploymentLogs(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v3/deployments/dpl_1/events" {
+			t.Fatalf("request = %s %s", r.Method, r.URL.Path)
+		}
+		if r.URL.Query().Get("teamId") != "team_1" || r.URL.Query().Get("builds") != "1" || r.URL.Query().Get("limit") != "25" {
+			t.Fatalf("query = %v", r.URL.Query())
+		}
+		json.NewEncoder(w).Encode([]map[string]any{
+			{"type": "stdout", "payload": map[string]any{"text": "Building application"}},
+			{"type": "stderr", "payload": map[string]any{"text": "token=vercel-secret failed"}},
+			{"type": "deployment-state", "payload": map[string]any{"info": map[string]any{"readyState": "READY"}}},
+		})
+	}))
+	defer server.Close()
+
+	result, err := NewVercelProvider(server.URL).GetLogs(context.Background(), core.LogRequest{
+		ProviderOperationID: "dpl_1",
+		ExternalTarget:      core.RemoteTarget{Metadata: json.RawMessage(`{"team_id":"team_1"}`)},
+		Credentials:         core.ConnectionCredentials{RawSecret: []byte("test-token")},
+		Limit:               25,
+	})
+	if err != nil {
+		t.Fatalf("GetLogs: %v", err)
+	}
+	if len(result.Logs) != 3 || result.Logs[0] != "Building application" || result.Logs[2] != "deployment-state: READY" {
+		t.Fatalf("logs = %#v", result.Logs)
+	}
+	if strings.Contains(result.Logs[1], "vercel-secret") || !strings.Contains(result.Logs[1], "[REDACTED]") {
+		t.Fatalf("log was not redacted: %q", result.Logs[1])
+	}
+}
+
 func TestVercelProviderVerifiesAndMapsWebhookEvents(t *testing.T) {
 	secret := "webhook-secret"
 	for _, test := range []struct {

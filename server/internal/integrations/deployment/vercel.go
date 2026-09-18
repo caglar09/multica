@@ -61,7 +61,7 @@ func (p *VercelProvider) Kind() string { return "vercel" }
 
 func (p *VercelProvider) Capabilities() core.CapabilitySet {
 	return core.CapabilitySet{
-		Trigger: true, Status: true, Webhook: true, Evidence: true,
+		Trigger: true, Status: true, Webhook: true, Evidence: true, Logs: true,
 		TargetDiscovery: true, TargetCreate: true,
 	}
 }
@@ -635,6 +635,55 @@ func (p *VercelProvider) GetOperation(ctx context.Context, req core.OperationLoo
 		return core.RemoteOperation{}, err
 	}
 	return vercelDeploymentOperation(deployment, deploymentID)
+}
+
+type vercelDeploymentEvent struct {
+	Type    string `json:"type"`
+	Created int64  `json:"created"`
+	Payload struct {
+		Text string `json:"text"`
+		Info struct {
+			ReadyState string `json:"readyState"`
+		} `json:"info"`
+	} `json:"payload"`
+}
+
+func (p *VercelProvider) GetLogs(ctx context.Context, req core.LogRequest) (core.LogResult, error) {
+	parsed, err := parseVercelCredentials(req.Credentials)
+	if err != nil {
+		return core.LogResult{}, err
+	}
+	deploymentID := strings.TrimSpace(req.ProviderOperationID)
+	if deploymentID == "" {
+		return core.LogResult{}, fmt.Errorf("%w: provider operation id is required", ErrVercelDeploymentRequest)
+	}
+	limit := req.Limit
+	if limit <= 0 || limit > 1000 {
+		limit = 500
+	}
+	query := url.Values{"direction": {"forward"}, "builds": {"1"}, "limit": {fmt.Sprint(limit)}}
+	_, _, _, teamID := vercelTargetDeploymentConfig(req.ExternalTarget, core.DeploymentRequest{Config: req.Credentials.Config})
+	if teamID != "" {
+		query.Set("teamId", teamID)
+	}
+	if req.Since != nil {
+		query.Set("since", fmt.Sprint(req.Since.UnixMilli()))
+	}
+	var events []vercelDeploymentEvent
+	if err := p.doJSON(ctx, "get_logs", http.MethodGet, "/v3/deployments/"+url.PathEscape(deploymentID)+"/events", parsed.Token, query.Encode(), nil, &events); err != nil {
+		return core.LogResult{}, err
+	}
+	logs := make([]string, 0, len(events))
+	for _, event := range events {
+		line := strings.TrimSpace(event.Payload.Text)
+		if line == "" && event.Payload.Info.ReadyState != "" {
+			line = event.Type + ": " + event.Payload.Info.ReadyState
+		}
+		if line != "" {
+			logs = append(logs, core.RedactEvidenceText(line))
+		}
+	}
+	return core.LogResult{Logs: logs, Completed: true}, nil
 }
 
 func (p *VercelProvider) CancelOperation(context.Context, core.CancelRequest) (core.RemoteOperation, error) {

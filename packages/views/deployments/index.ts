@@ -6,5 +6,6 @@ export * from "./components/promote-deployment-confirm-dialog";
 export * from "./components/rollback-deployment-confirm-dialog";
 export * from "./components/disconnect-provider-confirm-dialog";
 export * from "./components/deployment-detail-card";
+export * from "./components/deployment-logs-dialog";
 export * from "./components/vercel-target-attach-dialog";
 export * from "./components/project-deployments-section";

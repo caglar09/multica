@@ -1132,6 +1132,53 @@ func (h *Handler) GetDeploymentOperation(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, h.deploymentOperationResponse(op))
 }
 
+func (h *Handler) GetDeploymentLogs(w http.ResponseWriter, r *http.Request) {
+	workspaceID, ok := h.deploymentWorkspace(w, r, false)
+	if !ok {
+		return
+	}
+	op, err := h.deploymentRepository().GetOperation(r.Context(), workspaceID, chi.URLParam(r, "operationId"))
+	if errors.Is(err, deployment.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "deployment not found")
+		return
+	} else if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load deployment")
+		return
+	}
+	if op.ProviderOperationID == nil || strings.TrimSpace(*op.ProviderOperationID) == "" {
+		writeError(w, http.StatusConflict, "deployment has not been accepted by the provider")
+		return
+	}
+	target, connection, provider, err := h.resolveDeploymentProvider(r.Context(), op)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "deployment provider is unavailable")
+		return
+	}
+	logProvider, ok := provider.(deployment.LogProvider)
+	if !ok || !provider.Capabilities().Logs {
+		writeError(w, http.StatusUnprocessableEntity, "provider does not support deployment logs")
+		return
+	}
+	creds, err := h.deploymentCredentials(r.Context(), connection)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "deployment credentials are unavailable")
+		return
+	}
+	defer deployment.ScrubBytes(creds.RawSecret)
+	result, err := logProvider.GetLogs(r.Context(), deployment.LogRequest{
+		WorkspaceID: op.WorkspaceID, OperationID: op.ID, ProviderOperationID: *op.ProviderOperationID,
+		ExternalTarget: deploymentRemoteTarget(target), Credentials: creds, Limit: 500,
+	})
+	if err != nil {
+		safeMessage := deployment.RedactEvidenceText(err.Error())
+		slog.ErrorContext(r.Context(), "deployment provider log retrieval failed",
+			"provider", provider.Kind(), "operation", "get_logs", "provider_error_message", safeMessage)
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("%s log retrieval failed: %s", provider.Kind(), safeMessage))
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 func (h *Handler) TriggerDeployment(w http.ResponseWriter, r *http.Request) {
 	workspaceID, ok := h.deploymentWorkspace(w, r, false)
 	if !ok {

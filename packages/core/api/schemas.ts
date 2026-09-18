@@ -33,6 +33,7 @@ import type {
   PurchaseWorkspaceSeatsResponse,
   CreateWorkspaceSubscriptionPortalResponse,
   DeploymentProviderConnection,
+  DeploymentLogResult,
   CronPreviewResponse,
   DingTalkInstallation,
   ListDingTalkInstallationsResponse,
@@ -132,6 +133,17 @@ export const EMPTY_DEPLOYMENT_PROVIDER_CONNECTION: DeploymentProviderConnection 
   enabled: false,
   created_at: "",
   updated_at: "",
+};
+
+export const DeploymentLogResultSchema = z.object({
+  logs: z.array(z.string()),
+  next_token: z.string().optional(),
+  completed: z.boolean(),
+});
+
+export const EMPTY_DEPLOYMENT_LOG_RESULT: DeploymentLogResult = {
+  logs: [],
+  completed: false,
 };
 
 export const PluginConfigFieldSchema = z.object({
