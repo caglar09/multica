@@ -501,7 +501,7 @@ type vercelGitSource struct {
 	Repo   string `json:"repo,omitempty"`
 	RepoID string `json:"repoId,omitempty"`
 	Ref    string `json:"ref"`
-	SHA    string `json:"sha"`
+	SHA    string `json:"sha,omitempty"`
 }
 
 func vercelTargetDeploymentConfig(target core.RemoteTarget, req core.DeploymentRequest) (repository, repositoryTypeValue, repoID, teamID string) {
@@ -575,8 +575,8 @@ func (p *VercelProvider) TriggerDeployment(ctx context.Context, req core.Deploym
 	if ref == "" {
 		ref = strings.TrimSpace(req.ExternalTarget.DefaultBranch)
 	}
-	if projectID == "" || commitSHA == "" || ref == "" {
-		return core.RemoteOperation{}, fmt.Errorf("%w: project, commit_sha, and git ref are required", ErrVercelDeploymentRequest)
+	if projectID == "" || ref == "" {
+		return core.RemoteOperation{}, fmt.Errorf("%w: project and git ref are required", ErrVercelDeploymentRequest)
 	}
 	repository, repositoryTypeValue, repoID, teamID := vercelTargetDeploymentConfig(req.ExternalTarget, req)
 	if repoID == "" {
