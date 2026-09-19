@@ -350,6 +350,8 @@ func TestSimulatedBackendRestartResumedAndReconciledByBackgroundWorker(t *testin
 
 	op.ProviderOperationID = &remoteOp.ProviderOperationID
 	op.Status = core.StatusBuilding
+	// A delayed reconciliation must still accept a terminal provider result.
+	op.CreatedAt = time.Now().Add(-2 * time.Hour)
 	op, err = repo.UpdateOperation(ctx, op, op.Revision)
 	if err != nil {
 		t.Fatalf("update operation: %v", err)
