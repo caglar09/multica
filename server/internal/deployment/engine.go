@@ -319,7 +319,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, workspaceID string) (int, er
 		if op.LeaseExpiresAt != nil && op.LeaseExpiresAt.After(now()) {
 			continue
 		}
-		if r.Deadline > 0 && now().Sub(op.CreatedAt) >= r.Deadline {
+		deadlineExceeded := r.Deadline > 0 && now().Sub(op.CreatedAt) >= r.Deadline
+		if deadlineExceeded && (op.ProviderOperationID == nil || strings.TrimSpace(*op.ProviderOperationID) == "") {
 			if r.OnLongRunning != nil {
 				r.OnLongRunning(op)
 			}
@@ -357,6 +358,16 @@ func (r *Reconciler) Reconcile(ctx context.Context, workspaceID string) (int, er
 		}
 		provider, lookup, err := r.Resolve(ctx, op)
 		if err != nil {
+			if deadlineExceeded {
+				next := op
+				next.Status = StatusFailed
+				next.LastError = strptr("deployment reconciliation deadline exceeded")
+				if _, updateErr := r.Repository.UpdateOperation(ctx, next, op.Revision); updateErr != nil {
+					return processed, updateErr
+				}
+				processed++
+				continue
+			}
 			r.scheduleRetry(ctx, op, now(), err)
 			processed++
 			continue
@@ -365,13 +376,29 @@ func (r *Reconciler) Reconcile(ctx context.Context, workspaceID string) (int, er
 		ScrubBytes(lookup.Credentials.RawSecret)
 		next := op
 		if err != nil {
+			if deadlineExceeded {
+				next.Status = StatusFailed
+				next.LastError = strptr("deployment reconciliation deadline exceeded")
+				if _, updateErr := r.Repository.UpdateOperation(ctx, next, op.Revision); updateErr != nil {
+					return processed, updateErr
+				}
+				processed++
+				continue
+			}
 			r.scheduleRetry(ctx, op, now(), err)
 			processed++
 			continue
 		}
 		observed := normalizedStatus(remote.NormalizedStatus, op.Status)
-		if EvaluateTransition(op.Status, observed).Allowed {
+		if deadlineExceeded && !observed.IsTerminal() {
+			if r.OnLongRunning != nil {
+				r.OnLongRunning(op)
+			}
+			next.Status = StatusFailed
+			next.LastError = strptr("deployment reconciliation deadline exceeded")
+		} else if EvaluateTransition(op.Status, observed).Allowed {
 			next.Status = observed
+			next.LastError = nil
 		}
 		next.ProviderOperationID = strptr(remote.ProviderOperationID)
 		next.NextAttemptAt = nil
