@@ -13,6 +13,7 @@ func TestCanTransition(t *testing.T) {
 	}{
 		{name: "queued dispatches", from: StatusQueued, to: StatusDispatching, want: true},
 		{name: "queued accepts immediately ready provider", from: StatusQueued, to: StatusReady, want: true},
+		{name: "pending accepts immediately ready provider", from: StatusPending, to: StatusReady, want: true},
 		{name: "queued fails", from: StatusQueued, to: StatusFailed, want: true},
 		{name: "queued cancels", from: StatusQueued, to: StatusCanceled, want: true},
 		{name: "dispatch starts running", from: StatusDispatching, to: StatusRunning, want: true},
@@ -239,15 +240,16 @@ func TestEvaluateTransition(t *testing.T) {
 			wantTarget:  StatusQueued,
 		},
 
-		// Illegal state jumps
+		// Provider adapters may report a terminal result without intermediate states.
 		{
-			name:        "queued cannot skip straight to succeeded",
+			name:        "queued accepts immediately succeeded provider",
 			current:     StatusQueued,
 			observed:    StatusSucceeded,
-			wantAllowed: false,
-			wantAction:  ActionRejectIllegal,
-			wantTarget:  StatusQueued,
+			wantAllowed: true,
+			wantAction:  ActionApply,
+			wantTarget:  StatusSucceeded,
 		},
+		// Retry waits must still follow the internal dispatch lifecycle.
 		{
 			name:        "retry_wait cannot jump to succeeded",
 			current:     StatusRetryWait,
