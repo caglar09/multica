@@ -54,6 +54,20 @@ export function repositoryCommitUrl(
   }
 }
 
+function vercelProjectDashboardUrl(inspectorUrl: string | undefined): string | undefined {
+  if (!inspectorUrl) return undefined;
+  try {
+    const parsed = new URL(inspectorUrl);
+    if (parsed.hostname !== "vercel.com") return undefined;
+    const segments = parsed.pathname.split("/").filter(Boolean);
+    if (segments.length < 2) return undefined;
+    const projectName = decodeURIComponent(segments[1]!).replace(/\s+\((?:production|preview|staging)\)$/i, "");
+    return `https://vercel.com/${segments[0]}/${encodeURIComponent(projectName)}`;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface DeploymentDetailCardProps {
   operation: DeploymentOperation;
   target?: DeploymentTarget;
@@ -132,9 +146,11 @@ export function DeploymentDetailCard({
       : `https://${rawDeploymentUrl}`
     : undefined;
   const dashboardUrl =
-    operation.evidence?.inspector_url ||
+    vercelProjectDashboardUrl(operation.evidence?.inspector_url) ||
     (target?.config?.project_name
-      ? `https://vercel.com/${target.config.team_slug || "~"}/${target.config.project_name}`
+      ? target.config.team_slug
+        ? `https://vercel.com/${target.config.team_slug}/${target.config.project_name}`
+        : undefined
       : undefined);
   const sourceRevisionUrl =
     repositoryCommitUrl(target?.config?.repository, operation.request.commit_sha) ||

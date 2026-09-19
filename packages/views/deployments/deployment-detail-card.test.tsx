@@ -98,7 +98,7 @@ describe("DeploymentDetailCard", () => {
     expect(dashboardLink).toBeInTheDocument();
     expect(dashboardLink).toHaveAttribute(
       "href",
-      "https://vercel.com/acme-corp/my-web-app/deployments/dpl_ready123",
+      "https://vercel.com/acme-corp/my-web-app",
     );
     expect(dashboardLink).toHaveAttribute("target", "_blank");
     expect(dashboardLink).toHaveAttribute("rel", "noopener noreferrer");
@@ -169,6 +169,25 @@ describe("DeploymentDetailCard", () => {
     expect(dashboardLink).toHaveAttribute(
       "href",
       "https://vercel.com/acme-corp/my-web-app",
+    );
+  });
+
+  it("normalizes Vercel production inspector URLs to the project dashboard", () => {
+    renderWithI18n(
+      <DeploymentDetailCard
+        operation={{
+          ...mockReadyOperation,
+          evidence: {
+            inspector_url:
+              "https://vercel.com/caglar-yildirims-projects/my-clock%20(production)/dpl_ready123",
+          },
+        }}
+      />,
+    );
+
+    expect(screen.getByTestId("external-dashboard-url")).toHaveAttribute(
+      "href",
+      "https://vercel.com/caglar-yildirims-projects/my-clock",
     );
   });
 

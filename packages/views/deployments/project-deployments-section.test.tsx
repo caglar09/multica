@@ -129,7 +129,7 @@ describe("ProjectDeploymentsSection", () => {
     );
     expect(screen.getByTestId("external-dashboard-url")).toHaveAttribute(
       "href",
-      "https://vercel.com/team/web-app/deployments/dpl_1",
+      "https://vercel.com/team/web-app",
     );
   });
 
