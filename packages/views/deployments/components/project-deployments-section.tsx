@@ -130,7 +130,7 @@ export function ProjectDeploymentsSection({
           ...deploymentOperationsOptions(wsId, target.id),
           refetchInterval: (query: { state: { data?: DeploymentOperation[] } }) =>
             query.state.data?.some((operation) =>
-              ["queued", "dispatching", "building", "deploying", "running", "retry_wait"].includes(
+              ["pending", "queued", "dispatching", "building", "deploying", "running", "retry_wait"].includes(
                 operation.status,
               ),
             )
