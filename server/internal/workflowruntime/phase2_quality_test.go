@@ -52,6 +52,23 @@ func TestStructuredTestsPassed(t *testing.T) {
 	}
 }
 
+func TestStructuredQAHandoff(t *testing.T) {
+	valid := []byte(`{"verdict":"pass","status":"passed","tests":[{"name":"pytest","status":"passed","evidence":"317 passed"},{"name":"live scan","status":"not_run","evidence":"policy restriction"}],"findings":[{"category":"test","blocking":false,"evidence":"policy restriction"}]}`)
+	if !structuredQAHandoff(valid) {
+		t.Fatal("valid QA handoff with explicitly non-blocking not-run test must pass")
+	}
+
+	mismatchedFinding := []byte(`{"verdict":"pass","status":"passed","tests":[{"name":"live scan","status":"not_run","evidence":"policy restriction"}],"findings":[{"category":"test","blocking":false,"evidence":"different evidence"}]}`)
+	if structuredQAHandoff(mismatchedFinding) {
+		t.Fatal("not-run test without matching non-blocking evidence must not pass")
+	}
+
+	failed := []byte(`{"verdict":"fail","status":"passed","tests":[{"name":"pytest","status":"passed","evidence":"317 passed"}]}`)
+	if structuredQAHandoff(failed) {
+		t.Fatal("failed verdict must not pass QA")
+	}
+}
+
 func TestReviewApproved(t *testing.T) {
 	if !reviewApproved(map[string]any{"result": map[string]any{"verdict": "approved"}}) {
 		t.Fatal("approved verdict was not recognized")

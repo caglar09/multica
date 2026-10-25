@@ -322,6 +322,17 @@ func structuredTestsPassed(gateType string, artifact map[string]any) (int, bool)
 	return len(tests), true
 }
 
+func structuredQAHandoff(content []byte) bool {
+	var result map[string]any
+	if err := json.Unmarshal(content, &result); err != nil ||
+		!strings.EqualFold(strings.TrimSpace(fmt.Sprint(result["verdict"])), "pass") ||
+		!strings.EqualFold(strings.TrimSpace(fmt.Sprint(result["status"])), "passed") {
+		return false
+	}
+	_, passed := structuredTestsPassed("acceptance", map[string]any{"result": result})
+	return passed
+}
+
 func nonBlockingTestFailure(test map[string]any, findings []any) bool {
 	evidence := strings.TrimSpace(fmt.Sprint(test["evidence"]))
 	if evidence == "" {

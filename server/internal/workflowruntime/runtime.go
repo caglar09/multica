@@ -289,6 +289,7 @@ func definition() workflow.Definition {
 		},
 		Transitions: []workflow.Transition{
 			{From: issuestatus.InProgress, Event: "workflow.started", To: issuestatus.InProgress},
+			{From: issuestatus.InProgress, Event: "workflow.review_requested", To: issuestatus.InReview},
 			{From: issuestatus.InProgress, Event: "implementation.completed", To: issuestatus.InReview},
 			{From: issuestatus.InProgress, Event: "implementation.failed", To: issuestatus.Blocked},
 			{From: issuestatus.InProgress, Event: "issue.completed", To: issuestatus.Done},
@@ -938,12 +939,14 @@ func (r *Runtime) reconcileUnstartedIssues(ctx context.Context) error {
 		if err := rows.Scan(&issueID, &workspaceID, &status, &revision); err != nil {
 			return err
 		}
-		if issuestatus.Effective(ctx, r.taskSvc.Queries, workspaceID, status) != issuestatus.InProgress {
+		effective := issuestatus.Effective(ctx, r.taskSvc.Queries, workspaceID, status)
+		if effective != issuestatus.InProgress && effective != issuestatus.InReview && effective != issuestatus.Done {
 			continue
 		}
 		event := events.Event{
 			Type:        protocol.EventIssueUpdated,
 			WorkspaceID: util.UUIDToString(workspaceID),
+			ActorType:   "system",
 			Payload: map[string]any{
 				"issue": map[string]any{
 					"id":       util.UUIDToString(issueID),
@@ -1119,7 +1122,7 @@ func (r *Runtime) reconcileRun(ctx context.Context, run workflow.Run) error {
 			if taskErr != nil {
 				return taskErr
 			}
-			contractTask, taskErr = r.normalizeTaskResultFromAgentComment(ctx, contractTask)
+			contractTask, taskErr = r.normalizeTaskResultFromAgentComment(ctx, contractTask, issue)
 			if taskErr != nil {
 				return taskErr
 			}
@@ -1804,6 +1807,9 @@ func (r *Runtime) handleIssueEvent(ctx context.Context, event events.Event) erro
 	if effective == issuestatus.Blocked && r.projectStore != nil {
 		return r.syncBlockedProjectNode(ctx, issue)
 	}
+	if effective == issuestatus.InReview {
+		return r.reconcileUnstartedReview(ctx, event, issue, snapshot)
+	}
 	if effective != issuestatus.InProgress {
 		return nil
 	}
@@ -1873,6 +1879,80 @@ func (r *Runtime) handleIssueEvent(ctx context.Context, event events.Event) erro
 	return err
 }
 
+func (r *Runtime) reconcileUnstartedReview(ctx context.Context, event events.Event, issue db.Issue, snapshot issueSnapshot) error {
+	_, exists, err := r.store.FindRun(ctx, softwareDevelopmentWorkflow, event.WorkspaceID, snapshot.ID)
+	if err != nil || exists {
+		return err
+	}
+	var active bool
+	if err := r.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM agent_task_queue
+			WHERE issue_id = $1
+			  AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory')
+		)
+	`, issue.ID).Scan(&active); err != nil {
+		return fmt.Errorf("check active task before review recovery: %w", err)
+	}
+	if active {
+		return nil
+	}
+	ownerID, reviewerID, err := r.resolveTeam(ctx, issue, pgtype.UUID{})
+	if err != nil {
+		return fmt.Errorf("resolve actors for unstarted review: %w", err)
+	}
+
+	// Recover a task whose database completion committed before its event was
+	// published. The common completion handler validates the structured handoff.
+	var completedTaskID pgtype.UUID
+	err = r.pool.QueryRow(ctx, `
+		SELECT id
+		FROM agent_task_queue
+		WHERE issue_id = $1
+		  AND agent_id IN ($2, $3)
+		  AND status = 'completed'
+		  AND completed_at > $4
+		ORDER BY completed_at DESC, created_at DESC, id DESC
+		LIMIT 1
+	`, issue.ID, ownerID, reviewerID, issue.UpdatedAt).Scan(&completedTaskID)
+	if err == nil {
+		if err := r.handleTaskCompleted(ctx, events.Event{
+			Type:        protocol.EventTaskCompleted,
+			WorkspaceID: event.WorkspaceID,
+			TaskID:      util.UUIDToString(completedTaskID),
+		}); err != nil {
+			return fmt.Errorf("recover completed task before review dispatch: %w", err)
+		}
+		_, exists, err = r.store.FindRun(ctx, softwareDevelopmentWorkflow, event.WorkspaceID, snapshot.ID)
+		if err != nil || exists {
+			return err
+		}
+		issue, err = r.taskSvc.Queries.GetIssue(ctx, issue.ID)
+		if err != nil {
+			return err
+		}
+		if issuestatus.Effective(ctx, r.taskSvc.Queries, issue.WorkspaceID, issue.Status) != issuestatus.InReview {
+			return nil
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("find completed task before review dispatch: %w", err)
+	}
+
+	_, err = r.engine.Handle(softwareDevelopmentWorkflow, workflow.Event{
+		ID:                issueEventID("workflow-review-recovery", snapshot),
+		Type:              "workflow.review_requested",
+		WorkspaceID:       event.WorkspaceID,
+		ProjectID:         util.UUIDToString(issue.ProjectID),
+		IssueID:           snapshot.ID,
+		ActorType:         "system",
+		OwnerAgentID:      util.UUIDToString(ownerID),
+		ReviewerAgentID:   util.UUIDToString(reviewerID),
+		AccountableUserID: accountableFromEvent(event),
+		Payload:           map[string]any{"status": issue.Status, "recovered": true},
+	})
+	return err
+}
+
 func (r *Runtime) onTaskCompleted(event events.Event) {
 	r.runAsync(autonomousPlanningTimeout, "autonomous workflow task completion failed", event, func(ctx context.Context) error {
 		return r.handleTaskCompleted(ctx, event)
@@ -1888,7 +1968,7 @@ func (r *Runtime) handleTaskCompleted(ctx context.Context, event events.Event) e
 	// while returning a prose wrapper as the task result. Accept only an exact,
 	// task-linked JSON comment as a compatibility bridge; prose/comments remain
 	// non-authoritative.
-	if normalized, normalizeErr := r.normalizeTaskResultFromAgentComment(ctx, task); normalizeErr != nil {
+	if normalized, normalizeErr := r.normalizeTaskResultFromAgentComment(ctx, task, issue); normalizeErr != nil {
 		return normalizeErr
 	} else {
 		task = normalized
@@ -1924,7 +2004,24 @@ func (r *Runtime) handleTaskCompleted(ctx context.Context, event events.Event) e
 		if effective != issuestatus.InProgress && effective != issuestatus.InReview {
 			return nil
 		}
-		resolvedOwnerID, reviewerID, resolveErr := r.resolveTeam(ctx, issue, task.AgentID)
+		ownerHint := task.AgentID
+		if effective == issuestatus.InReview {
+			// The completed agent is the reviewer in this state, not the
+			// implementation owner used to resolve the workflow team.
+			ownerHint = pgtype.UUID{}
+		}
+		resolvedOwnerID, reviewerID, resolveErr := r.resolveTeam(ctx, issue, ownerHint)
+		if resolveErr != nil {
+			if effective == issuestatus.InReview && issue.ProjectID.Valid && r.team != nil {
+				team, exists, teamErr := r.team.FindProject(ctx, issue.WorkspaceID, issue.ProjectID)
+				if teamErr == nil && exists {
+					if configuredReviewer, _, ok := team.AgentByFamily("review"); ok && configuredReviewer == task.AgentID {
+						reviewerID = configuredReviewer
+						resolveErr = nil
+					}
+				}
+			}
+		}
 		if resolveErr != nil {
 			slog.Info("autonomous workflow not started from completion: team unavailable",
 				"issue_id", issueID,
@@ -1932,6 +2029,24 @@ func (r *Runtime) handleTaskCompleted(ctx context.Context, event events.Event) e
 				"error", resolveErr,
 			)
 			return nil
+		}
+		if effective == issuestatus.InReview && reviewerID == task.AgentID {
+			verdict, contractErr := parseReviewVerdict(task.Result)
+			if contractErr != nil {
+				_ = r.recordContractViolation(ctx, task, issue, "review_verdict", contractErr)
+				_, err = r.taskSvc.SetIssueStatusForWorkflow(ctx, issue.ID, issuestatus.Blocked)
+				return err
+			}
+			if err := r.persistReviewVerdict(ctx, workflow.Run{}, task, issue, verdict); err != nil {
+				return fmt.Errorf("persist standalone structured review verdict: %w", err)
+			}
+			status := issuestatus.Done
+			if verdict.Verdict == "changes_requested" {
+				status = issuestatus.InProgress
+				_ = r.recordAgentPerformance(ctx, task, issue, projectorchestration.OutcomeReviewRejected)
+			}
+			_, err = r.taskSvc.SetIssueStatusForWorkflow(ctx, issue.ID, status)
+			return err
 		}
 
 		eventType := "implementation.completed"
@@ -2112,7 +2227,7 @@ func (r *Runtime) handleTaskCompleted(ctx context.Context, event events.Event) e
 	return nil
 }
 
-func (r *Runtime) normalizeTaskResultFromAgentComment(ctx context.Context, task db.AgentTaskQueue) (db.AgentTaskQueue, error) {
+func (r *Runtime) normalizeTaskResultFromAgentComment(ctx context.Context, task db.AgentTaskQueue, issue db.Issue) (db.AgentTaskQueue, error) {
 	var content []byte
 	err := r.pool.QueryRow(ctx, `
 		SELECT content
@@ -2141,6 +2256,10 @@ func (r *Runtime) normalizeTaskResultFromAgentComment(ctx context.Context, task 
 		return false
 	}
 	if setCandidate(json.RawMessage(bytes.TrimSpace(content))) {
+		return task, nil
+	}
+	if quality, qualityErr := r.loadNodeQualityByIssue(ctx, issue.WorkspaceID, issue.ID); qualityErr == nil && quality.Kind == projectorchestration.NodeQA && structuredQAHandoff(content) {
+		task.Result = bytes.TrimSpace(content)
 		return task, nil
 	}
 	if output, outputErr := contractTaskOutput(task.Result); outputErr == nil {
