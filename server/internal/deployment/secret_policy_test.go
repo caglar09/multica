@@ -32,8 +32,8 @@ func TestMaskToken(t *testing.T) {
 		},
 		{
 			name:  "generic api key",
-			token: "sk_live_999988887777666655554444",
-			want:  "sk_live_99...4444",
+			token: "999988887777666655554444",
+			want:  "99...4444",
 		},
 	}
 
