@@ -1,6 +1,6 @@
 import type { AutonomousRoleRuntimeAssignment, UpdateAutonomousBrainConfig } from "../types";
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, errorCode } from "../api";
+import { ApiError, api, errorCode } from "../api";
 import { useWorkspaceId } from "../hooks";
 import { projectKeys } from "./queries";
 
@@ -241,10 +241,24 @@ export function useStartAutonomousProjectPlanning() {
   const wsId = useWorkspaceId();
 
   return useMutation({
-    mutationFn: ({ projectId, approvedProjectDescription }: {
+    mutationFn: async ({ projectId, approvedProjectDescription }: {
       projectId: string;
       approvedProjectDescription?: string;
-    }) => api.startProjectAutonomousPlanning(projectId, approvedProjectDescription),
+    }) => {
+      if (approvedProjectDescription !== undefined) {
+        const currentProject = await api.getProject(projectId);
+        if (currentProject.description !== approvedProjectDescription) {
+          qc.setQueryData(projectKeys.detail(wsId, projectId), currentProject);
+          throw new ApiError(
+            "project description changed; review the current scope before starting planning",
+            409,
+            "Conflict",
+            { code: "project_scope_changed" },
+          );
+        }
+      }
+      return api.startProjectAutonomousPlanning(projectId, approvedProjectDescription);
+    },
     onError: (error, vars) => {
       if (errorCode(error) === "project_scope_changed") {
         qc.invalidateQueries({ queryKey: projectKeys.detail(wsId, vars.projectId) });
