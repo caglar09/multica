@@ -24,6 +24,7 @@ export interface ProjectCockpitViewProps {
   canControl?: boolean;
   onNavigateTab: (tab: "cockpit" | "issues" | "report") => void;
   onOpenLeaderChat: () => void;
+  onRefreshProjectScope?: () => Promise<void>;
   onConfirmTeam?: (assignments: AutonomousRoleRuntimeAssignment[]) => void;
   onReplanTeam?: () => void;
   isConfirmingTeam?: boolean;
@@ -53,6 +54,7 @@ export function ProjectCockpitView({
   canControl = false,
   onNavigateTab,
   onOpenLeaderChat,
+  onRefreshProjectScope,
   onConfirmTeam,
   onReplanTeam,
   isConfirmingTeam,
@@ -84,6 +86,7 @@ export function ProjectCockpitView({
           snapshot={snapshot}
           projectDescription={project.description}
           canControl={canControl}
+          onRefreshProjectScope={onRefreshProjectScope}
           isConfirmingTeam={isConfirmingTeam}
           onConfirmTeam={onConfirmTeam}
           onReplanTeam={onReplanTeam}

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, screen } from "@testing-library/react";
+import { act, cleanup, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -45,4 +45,31 @@ describe("ProjectBootstrapFlow scope approval", () => {
 		await user.click(screen.getByRole("button", { name: "Approve scope and start planning" }));
 		expect(onStartProjectPlanning).toHaveBeenCalledWith(description);
 	});
+
+  it("waits for a fresh project description before opening the approval dialog", async () => {
+    const user = userEvent.setup();
+    let resolveRefresh!: () => void;
+    const onRefreshProjectScope = vi.fn(
+      () => new Promise<void>((resolve) => { resolveRefresh = resolve; }),
+    );
+
+    renderWithI18n(
+      <ProjectBootstrapFlow
+        snapshot={snapshot}
+        projectDescription="Cached scope"
+        canControl
+        onOpenLeaderChat={vi.fn()}
+        onRefreshProjectScope={onRefreshProjectScope}
+        onStartProjectPlanning={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Review scope" }));
+    expect(onRefreshProjectScope).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("heading", { name: "Approve project scope" })).not.toBeInTheDocument();
+
+    await act(async () => resolveRefresh());
+
+    expect(screen.getByRole("heading", { name: "Approve project scope" })).toBeInTheDocument();
+  });
 });

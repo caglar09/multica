@@ -508,6 +508,8 @@
     "setup_review_scope": "Kapsamı incele",
     "setup_scope_review_title": "Proje kapsamını onayla",
     "setup_scope_review_description": "Bu proje açıklamasını gözden geçirin. Onayınız, metni proje spesifikasyonu olarak kaydeder ve görev planlamasını başlatır.",
+    "setup_scope_refreshing": "Güncel kapsam yükleniyor...",
+    "setup_scope_refresh_failed": "Güncel kapsam yüklenemedi. Onaylamadan önce yeniden deneyin.",
     "setup_approve_scope_and_start": "Kapsamı onayla ve planlamayı başlat",
     "setup_scope_missing": "Görev planlamasından önce proje kapsamını ekleyin.",
     "setup_specification_gate": "Planlamadan önce mevcut spesifikasyon onayını tamamlayın.",

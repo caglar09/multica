@@ -35,6 +35,7 @@ export interface ProjectBootstrapFlowProps {
   snapshot?: AutonomousProjectSnapshot | null;
   projectDescription?: string | null;
   canControl: boolean;
+  onRefreshProjectScope?: () => Promise<void>;
   onConfirmTeam?: (assignments: AutonomousRoleRuntimeAssignment[]) => void;
   onReplanTeam?: () => void;
   isConfirmingTeam?: boolean;
@@ -47,6 +48,7 @@ export function ProjectBootstrapFlow({
   snapshot,
   projectDescription,
   canControl,
+  onRefreshProjectScope,
   onConfirmTeam,
   onReplanTeam,
   isConfirmingTeam,
@@ -56,6 +58,8 @@ export function ProjectBootstrapFlow({
 }: ProjectBootstrapFlowProps) {
   const { t } = useT("projects");
   const [scopeApprovalOpen, setScopeApprovalOpen] = useState(false);
+  const [isRefreshingScope, setIsRefreshingScope] = useState(false);
+  const [scopeRefreshFailed, setScopeRefreshFailed] = useState(false);
   const draft = snapshot?.draft;
   const teamProvisioned = Boolean(snapshot?.team);
   const planningStarted = Boolean(draft?.continuation_started_at);
@@ -69,6 +73,24 @@ export function ProjectBootstrapFlow({
   const teamPlanned = Boolean(draft || teamProvisioned);
   const specificationApproved = snapshot?.specification?.status === "approved";
   const reviewedDescription = projectDescription?.trim() ?? "";
+
+  const handleScopeApprovalOpenChange = (open: boolean) => {
+    if (!open) {
+      setScopeApprovalOpen(false);
+      return;
+    }
+    if (!onRefreshProjectScope) {
+      setScopeApprovalOpen(true);
+      return;
+    }
+
+    setIsRefreshingScope(true);
+    setScopeRefreshFailed(false);
+    void onRefreshProjectScope()
+      .then(() => setScopeApprovalOpen(true))
+      .catch(() => setScopeRefreshFailed(true))
+      .finally(() => setIsRefreshingScope(false));
+  };
 
   const stages = [
     { label: t(($) => $.cockpit.setup_team_planning), done: teamPlanned, active: !teamPlanned },
@@ -166,10 +188,12 @@ export function ProjectBootstrapFlow({
                   {t(($) => $.cockpit.setup_start_planning)}
                 </Button>
               ) : canControl && onStartProjectPlanning && !snapshot?.specification && reviewedDescription ? (
-                <Dialog open={scopeApprovalOpen} onOpenChange={setScopeApprovalOpen}>
-                  <DialogTrigger render={<Button size="sm" className="text-xs" disabled={isStartingProjectPlanning} /> }>
-                    <Play className="size-3.5" />
-                    {t(($) => $.cockpit.setup_review_scope)}
+                <Dialog open={scopeApprovalOpen} onOpenChange={handleScopeApprovalOpenChange}>
+                  <DialogTrigger render={<Button size="sm" className="text-xs" disabled={isStartingProjectPlanning || isRefreshingScope} /> }>
+                    {isRefreshingScope ? <LoaderCircle className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
+                    {isRefreshingScope
+                      ? t(($) => $.cockpit.setup_scope_refreshing)
+                      : t(($) => $.cockpit.setup_review_scope)}
                   </DialogTrigger>
                   <DialogContent className="max-h-[85vh] overflow-hidden">
                     <DialogHeader>
@@ -204,6 +228,11 @@ export function ProjectBootstrapFlow({
                   {t(($) => $.cockpit.setup_specification_gate)}
                 </span>
               ) : null}
+              {scopeRefreshFailed && (
+                <span role="status" className="text-caption text-destructive">
+                  {t(($) => $.cockpit.setup_scope_refresh_failed)}
+                </span>
+              )}
             </div>
           </div>
         ) : planningStarted && !planCreated ? (

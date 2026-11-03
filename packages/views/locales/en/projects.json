@@ -422,6 +422,8 @@
     "setup_review_scope": "Review scope",
     "setup_scope_review_title": "Approve project scope",
     "setup_scope_review_description": "Review this exact project description. Approval records it as the project specification and starts task planning.",
+    "setup_scope_refreshing": "Loading current scope...",
+    "setup_scope_refresh_failed": "Could not load the current scope. Try again before approving.",
     "setup_approve_scope_and_start": "Approve scope and start planning",
     "setup_scope_missing": "Add a project scope before starting task planning.",
     "setup_specification_gate": "Review the current specification approval before starting planning.",

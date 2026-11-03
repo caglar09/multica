@@ -204,7 +204,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 	const wsPaths = useWorkspacePaths();
 	const router = useNavigation();
 	const userId = useAuthStore((s) => s.user?.id);
-	const { data: project, isLoading } = useQuery(
+	const { data: project, isLoading, refetch: refetchProject } = useQuery(
 		projectDetailOptions(wsId, projectId),
 	);
 	const { data: autonomousSnapshot } = useQuery(
@@ -367,6 +367,12 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 		t,
 		projectId,
 	]);
+	const handleRefreshProjectScope = useCallback(async () => {
+		const result = await refetchProject();
+		if (result.isError || !result.data) {
+			throw result.error ?? new Error("Failed to refresh project scope");
+		}
+	}, [refetchProject]);
 
 	const isExecutionPaused = Boolean(autonomousSnapshot?.control.paused);
 	const isExecutionCancelled = Boolean(autonomousSnapshot?.control.cancelled_at);
@@ -1566,6 +1572,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 								<ProjectCockpitView
 									project={project}
 									snapshot={autonomousSnapshot}
+									onRefreshProjectScope={handleRefreshProjectScope}
 									canControl={isWorkspaceAdmin && !isExecutionCancelled}
 									onNavigateTab={handleContentViewChange}
 									onOpenLeaderChat={handleOpenLeaderChat}
