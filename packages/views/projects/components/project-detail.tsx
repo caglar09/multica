@@ -33,7 +33,7 @@ import { useQuery } from "@tanstack/react-query";
 import { cn } from "@multica/ui/lib/utils";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { toast } from "sonner";
-import { api } from "@multica/core/api";
+import { api, errorCode } from "@multica/core/api";
 import type { ProjectStatus, ProjectPriority } from "@multica/core/types";
 
 import { useAuthStore } from "@multica/core/auth";
@@ -474,8 +474,12 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 		startProjectPlanning.mutate({ projectId, approvedProjectDescription }, {
 			onSuccess: () =>
 				toast.success(t(($) => $.cockpit.toast_planning_started)),
-			onError: () =>
-				toast.error(t(($) => $.cockpit.toast_planning_start_failed)),
+			onError: (error) =>
+				toast.error(
+					errorCode(error) === "project_scope_changed"
+						? t(($) => $.cockpit.toast_scope_changed)
+						: t(($) => $.cockpit.toast_planning_start_failed),
+				),
 		});
 	};
 

@@ -47,6 +47,8 @@ vi.mock("@multica/ui/lib/clipboard", () => ({
 }));
 
 vi.mock("@multica/core/api", () => ({
+	errorCode: (error: { body?: { code?: unknown } }) =>
+		typeof error.body?.code === "string" ? error.body.code : undefined,
   api: {
     getProjectLeaderChat: vi.fn(),
   },

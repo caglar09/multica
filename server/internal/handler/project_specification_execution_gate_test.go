@@ -243,6 +243,13 @@ func TestStartProjectPlanningRejectsStaleReviewedProjectDescription(t *testing.T
 	if w.Code != http.StatusConflict {
 		t.Fatalf("planning start status = %d, want 409: %s", w.Code, w.Body.String())
 	}
+	var response map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode stale scope conflict response: %v", err)
+	}
+	if response["code"] != "project_scope_changed" {
+		t.Fatalf("stale scope error code = %v, want project_scope_changed", response["code"])
+	}
 	var revisionCount int
 	if err := testPool.QueryRow(ctx, `
 		SELECT count(*) FROM autonomous_project_specification_revision

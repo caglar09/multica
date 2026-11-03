@@ -580,7 +580,8 @@
     "brain_settings_title": "Beyin ayarları",
     "brain_settings_description": "Gerektiğinde çalışma ortamını ve öğrenme davranışını değiştirin.",
     "toast_planning_started": "Onaylanan görev planlaması başlatıldı",
-    "toast_planning_start_failed": "Onaylanan görev planlaması başlatılamadı"
+    "toast_planning_start_failed": "Onaylanan görev planlaması başlatılamadı",
+    "toast_scope_changed": "Proje kapsamı değişti. Güncel kapsamı inceleyip yeniden onaylayın."
   },
   "plan_approval": {
     "title": "Plan onayı",

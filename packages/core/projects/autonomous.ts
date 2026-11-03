@@ -1,7 +1,8 @@
 import type { AutonomousRoleRuntimeAssignment, UpdateAutonomousBrainConfig } from "../types";
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "../api";
+import { api, errorCode } from "../api";
 import { useWorkspaceId } from "../hooks";
+import { projectKeys } from "./queries";
 
 export const autonomousProjectKeys = {
   all: (wsId: string) => ["autonomous-projects", wsId] as const,
@@ -244,6 +245,11 @@ export function useStartAutonomousProjectPlanning() {
       projectId: string;
       approvedProjectDescription?: string;
     }) => api.startProjectAutonomousPlanning(projectId, approvedProjectDescription),
+    onError: (error, vars) => {
+      if (errorCode(error) === "project_scope_changed") {
+        qc.invalidateQueries({ queryKey: projectKeys.detail(wsId, vars.projectId) });
+      }
+    },
     onSettled: (_data, _error, vars) => {
       qc.invalidateQueries({ queryKey: autonomousProjectKeys.detail(wsId, vars.projectId) });
     },

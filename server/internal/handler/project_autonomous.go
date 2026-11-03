@@ -2703,7 +2703,7 @@ func (h *Handler) StartProjectAutonomousPlanning(w http.ResponseWriter, r *http.
 			return
 		}
 		if currentDescription == "" || req.ApprovedProjectDescription != currentDescription {
-			writeError(w, http.StatusConflict, "project description changed; review the current scope before starting planning")
+			writeErrorCode(w, http.StatusConflict, "project_scope_changed", "project description changed; review the current scope before starting planning")
 			return
 		}
 		lockKey := "autonomous-project-specification:" + uuidToString(workspaceID) + ":" + uuidToString(projectID)
