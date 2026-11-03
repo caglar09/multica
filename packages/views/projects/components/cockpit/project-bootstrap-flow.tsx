@@ -72,7 +72,8 @@ export function ProjectBootstrapFlow({
   const teamApproved = draft?.status === "provisioning" || teamProvisioned;
   const teamPlanned = Boolean(draft || teamProvisioned);
   const specificationApproved = snapshot?.specification?.status === "approved";
-  const reviewedDescription = projectDescription?.trim() ?? "";
+  const reviewedDescription = projectDescription ?? "";
+  const hasReviewedDescription = reviewedDescription.trim().length > 0;
 
   const handleScopeApprovalOpenChange = (open: boolean) => {
     if (!open) {
@@ -187,7 +188,7 @@ export function ProjectBootstrapFlow({
                   {isStartingProjectPlanning ? <LoaderCircle className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
                   {t(($) => $.cockpit.setup_start_planning)}
                 </Button>
-              ) : canControl && onStartProjectPlanning && !snapshot?.specification && reviewedDescription ? (
+              ) : canControl && onStartProjectPlanning && !snapshot?.specification && hasReviewedDescription ? (
                 <Dialog open={scopeApprovalOpen} onOpenChange={handleScopeApprovalOpenChange}>
                   <DialogTrigger render={<Button size="sm" className="text-xs" disabled={isStartingProjectPlanning || isRefreshingScope} /> }>
                     {isRefreshingScope ? <LoaderCircle className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
