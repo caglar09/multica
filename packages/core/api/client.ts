@@ -4410,9 +4410,15 @@ export class ApiClient {
     });
   }
 
-  async startProjectAutonomousPlanning(id: string): Promise<{ planning: boolean }> {
+  async startProjectAutonomousPlanning(
+    id: string,
+    approvedProjectDescription?: string,
+  ): Promise<{ planning: boolean }> {
     return this.fetch(`/api/projects/${id}/autonomous/planning/start`, {
       method: "POST",
+      ...(approvedProjectDescription === undefined
+        ? {}
+        : { body: JSON.stringify({ approved_project_description: approvedProjectDescription }) }),
     });
   }
 

@@ -150,15 +150,7 @@ export const AgentDeskHud = memo(function AgentDeskHud({
                 <Monitor className="size-3" />
               </span>
             )}
-            {desk.isDaemonActive ? (
-              <span
-                className="flex items-center gap-1 rounded-md border border-success/40 bg-success/10 px-1.5 py-0.5 font-mono text-micro text-success"
-                aria-label={t(($) => $.office.runtime_live)}
-              >
-                <span className="size-1.5 rounded-full bg-success motion-safe:animate-pulse motion-reduce:animate-none" />
-                <span>{t(($) => $.office.runtime_live)}</span>
-              </span>
-            ) : desk.isDaemonActive === false ? (
+            {desk.isDaemonActive === false ? (
               <span
                 className="flex items-center gap-1 rounded-md border border-warning/40 bg-warning/10 px-1.5 py-0.5 font-mono text-micro text-warning"
               >

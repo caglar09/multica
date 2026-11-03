@@ -161,7 +161,7 @@
     "archive_failed_toast": "Ajan arşivlenemedi",
     "agent_restored_toast": "Ajan geri yüklendi",
     "restore_failed_toast": "Ajan geri yüklenemedi",
-    "dm": "DM",
+    "dm": "Mesaj gönder",
     "dm_no_permission_toast": "Bu ajanla sohbet etmek için erişiminiz yok.",
     "runtime_required_toast": "Bu ajanı çalıştırmadan önce bir runtime bağlayın.",
     "assign_work": "İş ata",
@@ -515,7 +515,13 @@
       "system_layer_hide": "Gizle",
       "workspace_notes_label": "Çalışma alanı notları",
       "workspace_notes_intro": "Ekibinizin bağlamını ve tercihlerini aşağıya ekleyin. Multica'nın bu ajan için tuttuğu talimatların üzerine uygulanırlar. Markdown desteklenir.",
-      "workspace_notes_placeholder": "Bu ajanın her zaman sahip olması gereken bağlamı ekleyin.\n\n# Örnek\nAna depomuz github.com/acme/platform şeklindedir.\nÇince sohbet etsek bile sorunları İngilizce yazın.\nCuma günleri dağıtım yapmıyoruz."
+      "workspace_notes_placeholder": "Bu ajanın her zaman sahip olması gereken bağlamı ekleyin.\n\n# Örnek\nAna depomuz github.com/acme/platform şeklindedir.\nÇince sohbet etsek bile sorunları İngilizce yazın.\nCuma günleri dağıtım yapmıyoruz.",
+      "mode_aria": "Düzenleyici modu",
+      "mode_write": "Düzenle",
+      "mode_preview": "Önizleme",
+      "preview_empty": "Henüz önizlenecek içerik yok.",
+      "char_count_one": "{{count}} karakter",
+      "char_count_other": "{{count}} karakter"
     },
     "env": {
       "intro_readonly": "Başlatma sırasında ajan sürecine enjekte edilir. Yalnızca çalışma alanı sahipleri ve yöneticileri değerleri okuyabilir veya düzenleyebilir; her gösterme ve düzenleme çalışma alanı denetim günlüğüne kaydedilir.",

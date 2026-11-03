@@ -9,7 +9,7 @@ import {
   Play,
   UsersRound,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import type {
   AutonomousProjectSnapshot,
@@ -17,23 +17,35 @@ import type {
 } from "@multica/core/types";
 import { cn } from "@multica/ui/lib/utils";
 import { Button } from "@multica/ui/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@multica/ui/components/ui/dialog";
 
 import { useT } from "../../../i18n";
 import { SquadBootstrappingWidget } from "./widgets/squad-bootstrapping-widget";
 
 export interface ProjectBootstrapFlowProps {
   snapshot?: AutonomousProjectSnapshot | null;
+  projectDescription?: string | null;
   canControl: boolean;
   onConfirmTeam?: (assignments: AutonomousRoleRuntimeAssignment[]) => void;
   onReplanTeam?: () => void;
   isConfirmingTeam?: boolean;
   onOpenLeaderChat: () => void;
-  onStartProjectPlanning?: () => void;
+  onStartProjectPlanning?: (approvedProjectDescription?: string) => void;
   isStartingProjectPlanning?: boolean;
 }
 
 export function ProjectBootstrapFlow({
   snapshot,
+  projectDescription,
   canControl,
   onConfirmTeam,
   onReplanTeam,
@@ -43,6 +55,7 @@ export function ProjectBootstrapFlow({
   isStartingProjectPlanning,
 }: ProjectBootstrapFlowProps) {
   const { t } = useT("projects");
+  const [scopeApprovalOpen, setScopeApprovalOpen] = useState(false);
   const draft = snapshot?.draft;
   const teamProvisioned = Boolean(snapshot?.team);
   const planningStarted = Boolean(draft?.continuation_started_at);
@@ -54,6 +67,8 @@ export function ProjectBootstrapFlow({
   );
   const teamApproved = draft?.status === "provisioning" || teamProvisioned;
   const teamPlanned = Boolean(draft || teamProvisioned);
+  const specificationApproved = snapshot?.specification?.status === "approved";
+  const reviewedDescription = projectDescription?.trim() ?? "";
 
   const stages = [
     { label: t(($) => $.cockpit.setup_team_planning), done: teamPlanned, active: !teamPlanned },
@@ -145,12 +160,50 @@ export function ProjectBootstrapFlow({
                 <MessageSquare className="size-3.5" />
                 {t(($) => $.cockpit.setup_discuss_scope)}
               </Button>
-              {canControl && onStartProjectPlanning && (
-                <Button size="sm" className="text-xs" onClick={onStartProjectPlanning} disabled={isStartingProjectPlanning}>
-                  <Play className="size-3.5" />
+              {canControl && onStartProjectPlanning && specificationApproved ? (
+                <Button size="sm" className="text-xs" onClick={() => onStartProjectPlanning()} disabled={isStartingProjectPlanning} aria-busy={isStartingProjectPlanning}>
+                  {isStartingProjectPlanning ? <LoaderCircle className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
                   {t(($) => $.cockpit.setup_start_planning)}
                 </Button>
-              )}
+              ) : canControl && onStartProjectPlanning && !snapshot?.specification && reviewedDescription ? (
+                <Dialog open={scopeApprovalOpen} onOpenChange={setScopeApprovalOpen}>
+                  <DialogTrigger render={<Button size="sm" className="text-xs" disabled={isStartingProjectPlanning} /> }>
+                    <Play className="size-3.5" />
+                    {t(($) => $.cockpit.setup_review_scope)}
+                  </DialogTrigger>
+                  <DialogContent className="max-h-[85vh] overflow-hidden">
+                    <DialogHeader>
+                      <DialogTitle>{t(($) => $.cockpit.setup_scope_review_title)}</DialogTitle>
+                      <DialogDescription>{t(($) => $.cockpit.setup_scope_review_description)}</DialogDescription>
+                    </DialogHeader>
+                    <div className="max-h-[50vh] overflow-y-auto rounded-md border bg-muted/20 p-3 text-caption leading-relaxed whitespace-pre-wrap">
+                      {reviewedDescription}
+                    </div>
+                    <DialogFooter>
+                      <DialogClose render={<Button type="button" variant="outline" disabled={isStartingProjectPlanning} />}>
+                        {t(($) => $.cockpit.setup_cancel)}
+                      </DialogClose>
+                      <Button
+                        type="button"
+                        disabled={isStartingProjectPlanning}
+                        aria-busy={isStartingProjectPlanning}
+                        onClick={() => onStartProjectPlanning(reviewedDescription)}
+                      >
+                        {isStartingProjectPlanning ? <LoaderCircle className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
+                        {t(($) => $.cockpit.setup_approve_scope_and_start)}
+                      </Button>
+                    </DialogFooter>
+                  </DialogContent>
+                </Dialog>
+              ) : canControl && onStartProjectPlanning && !snapshot?.specification ? (
+                <span role="status" className="text-caption text-muted-foreground">
+                  {t(($) => $.cockpit.setup_scope_missing)}
+                </span>
+              ) : canControl && onStartProjectPlanning && !specificationApproved ? (
+                <span role="status" className="text-caption text-muted-foreground">
+                  {t(($) => $.cockpit.setup_specification_gate)}
+                </span>
+              ) : null}
             </div>
           </div>
         ) : planningStarted && !planCreated ? (

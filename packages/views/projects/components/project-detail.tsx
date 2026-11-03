@@ -470,8 +470,8 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 		);
 	};
 
-	const handleStartProjectPlanning = () => {
-		startProjectPlanning.mutate(projectId, {
+	const handleStartProjectPlanning = (approvedProjectDescription?: string) => {
+		startProjectPlanning.mutate({ projectId, approvedProjectDescription }, {
 			onSuccess: () =>
 				toast.success(t(($) => $.cockpit.toast_planning_started)),
 			onError: () =>

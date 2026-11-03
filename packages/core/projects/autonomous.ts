@@ -236,9 +236,18 @@ export function useConfirmAutonomousTeam() {
 }
 
 export function useStartAutonomousProjectPlanning() {
-  return useAutonomousControlMutation((projectId) =>
-    api.startProjectAutonomousPlanning(projectId),
-  );
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+
+  return useMutation({
+    mutationFn: ({ projectId, approvedProjectDescription }: {
+      projectId: string;
+      approvedProjectDescription?: string;
+    }) => api.startProjectAutonomousPlanning(projectId, approvedProjectDescription),
+    onSettled: (_data, _error, vars) => {
+      qc.invalidateQueries({ queryKey: autonomousProjectKeys.detail(wsId, vars.projectId) });
+    },
+  });
 }
 
 export function useResolveAutonomousEscalation() {

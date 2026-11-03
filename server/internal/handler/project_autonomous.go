@@ -2630,6 +2630,22 @@ func (h *Handler) ConfirmProjectAutonomousTeam(w http.ResponseWriter, r *http.Re
 // the dedicated leader session; this action is the user's approval to turn the
 // agreed scope into the durable task plan.
 func (h *Handler) StartProjectAutonomousPlanning(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ApprovedProjectDescription string `json:"approved_project_description"`
+	}
+	if r.Body != nil {
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+		if err := decoder.Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "invalid planning start request")
+			return
+		} else if err == nil {
+			var trailing any
+			if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+				writeError(w, http.StatusBadRequest, "invalid planning start request")
+				return
+			}
+		}
+	}
 	projectID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "project id")
 	if !ok {
 		return
@@ -2674,6 +2690,106 @@ func (h *Handler) StartProjectAutonomousPlanning(w http.ResponseWriter, r *http.
 	`, workspaceID, projectID).Scan(&specificationApproved); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to verify project specification approval")
 		return
+	}
+	if !specificationApproved && req.ApprovedProjectDescription != "" {
+		var title, currentDescription string
+		if err := tx.QueryRow(r.Context(), `
+			SELECT title, COALESCE(description, '')
+			FROM project
+			WHERE id=$1 AND workspace_id=$2
+			FOR SHARE
+		`, projectID, workspaceID).Scan(&title, &currentDescription); err != nil {
+			writeError(w, http.StatusNotFound, "project not found")
+			return
+		}
+		if currentDescription == "" || req.ApprovedProjectDescription != currentDescription {
+			writeError(w, http.StatusConflict, "project description changed; review the current scope before starting planning")
+			return
+		}
+		lockKey := "autonomous-project-specification:" + uuidToString(workspaceID) + ":" + uuidToString(projectID)
+		if _, err := tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", lockKey); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to lock project specification")
+			return
+		}
+		var hasSpecificationHistory bool
+		if err := tx.QueryRow(r.Context(), `
+			SELECT EXISTS (
+				SELECT 1 FROM autonomous_project_specification_revision
+				WHERE workspace_id=$1 AND project_id=$2
+			)
+		`, workspaceID, projectID).Scan(&hasSpecificationHistory); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to verify project specification history")
+			return
+		}
+		if hasSpecificationHistory {
+			writeError(w, http.StatusConflict, "review the current project specification before starting planning")
+			return
+		}
+		spec := projectorchestration.ProjectSpecification{
+			Goal:    strings.TrimSpace(title),
+			Summary: currentDescription,
+			Requirements: []projectorchestration.SpecificationRequirement{{
+				ID: "REQ-1", Text: currentDescription,
+				Rationale: "Preserve the exact project scope reviewed and approved by the project owner.",
+				Source:    "project_description",
+			}},
+			DefinitionOfDone: []string{"The approved project description and its acceptance expectations are satisfied."},
+		}
+		if err := projectorchestration.ValidateProjectSpecification(spec); err != nil {
+			writeError(w, http.StatusConflict, "project description cannot be used as an approved specification")
+			return
+		}
+		encoded, err := json.Marshal(spec)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to encode approved project specification")
+			return
+		}
+		var revision int64
+		if err := tx.QueryRow(r.Context(), `
+			SELECT COALESCE(MAX(revision),0)+1
+			FROM autonomous_project_specification_revision
+			WHERE workspace_id=$1 AND project_id=$2
+		`, workspaceID, projectID).Scan(&revision); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to allocate project specification revision")
+			return
+		}
+		var revisionID pgtype.UUID
+		if err := tx.QueryRow(r.Context(), `
+			INSERT INTO autonomous_project_specification_revision (
+				workspace_id,project_id,revision,source_kind,source_ref,goal,specification
+			) VALUES ($1,$2,$3,'project_bootstrap','approved-project-description',$4,$5)
+			RETURNING id
+		`, workspaceID, projectID, revision, spec.Goal, encoded).Scan(&revisionID); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to save approved project specification")
+			return
+		}
+		if _, err := tx.Exec(r.Context(), `
+			INSERT INTO autonomous_project_specification_head(workspace_id,project_id,specification_revision_id,revision)
+			VALUES($1,$2,$3,$4)
+			ON CONFLICT(workspace_id,project_id) DO UPDATE
+			SET specification_revision_id=EXCLUDED.specification_revision_id,revision=EXCLUDED.revision,updated_at=now()
+		`, workspaceID, projectID, revisionID, revision); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to activate approved project specification")
+			return
+		}
+		var specificationDigest string
+		if err := tx.QueryRow(r.Context(), `SELECT autonomous_project_specification_digest($1)`, revisionID).Scan(&specificationDigest); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to calculate project specification digest")
+			return
+		}
+		if err := projectorchestration.RecordApprovalTx(r.Context(), tx, projectorchestration.ApprovalEvent{
+			WorkspaceID: workspaceID, ProjectID: projectID,
+			IdempotencyKey: "specification:approved-project-description:" + uuidToString(projectID),
+			SubjectType:    "specification_revision", SubjectID: uuidToString(revisionID),
+			SubjectRevision: pgtype.Int8{Int64: revision, Valid: true}, SubjectDigest: specificationDigest,
+			Decision: "approved", ActorType: "human", ActorID: userID, ActorDisplay: uuidToString(userID),
+			Rationale:      "Approved the exact project description shown in the scope review",
+			SourceEndpoint: "/api/projects/:id/autonomous/planning/start", Origin: "local",
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to record project specification approval")
+			return
+		}
+		specificationApproved = true
 	}
 	if !specificationApproved {
 		writeError(w, http.StatusConflict, "approve the current project specification before starting planning")

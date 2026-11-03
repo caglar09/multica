@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -146,4 +147,118 @@ func TestStartProjectPlanningRequiresApprovedSpecification(t *testing.T) {
 		t.Fatalf("planning-start approvals = %d, want 0", startEvents)
 	}
 	t.Log("PROJECT_PLANNING_START_SPECIFICATION_GATE_PASS")
+}
+
+func TestStartProjectPlanningCanApproveReviewedProjectDescription(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	project := createProjectPermissionTestProject(t, "reviewed project description planning start")
+	workspaceID := parseUUID(testWorkspaceID)
+	projectID := parseUUID(project.ID)
+	description := "Approved scope: build a daily planning app with four screens and Turkish as the first language."
+	if _, err := testPool.Exec(ctx, `UPDATE project SET description=$2 WHERE id=$1`, projectID, description); err != nil {
+		t.Fatalf("set reviewed project description: %v", err)
+	}
+	if _, err := testPool.Exec(ctx, `
+		INSERT INTO autonomous_project_team_draft (
+			project_id,workspace_id,plan,planner_name,status,confirmed_at,confirmed_by
+		) VALUES ($1,$2,'{}'::jsonb,'test planner','applied',now(),$3)
+	`, projectID, workspaceID, pgtype.UUID{Bytes: uuid.MustParse(testUserID), Valid: true}); err != nil {
+		t.Fatalf("seed applied team draft: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM autonomous_project_team_draft WHERE workspace_id=$1 AND project_id=$2`, workspaceID, projectID)
+		purgeApprovalEventsForProject(t, projectID)
+	})
+
+	body, err := json.Marshal(map[string]string{"approved_project_description": description})
+	if err != nil {
+		t.Fatalf("encode reviewed project description: %v", err)
+	}
+	req := withURLParam(newRequestAs(testUserID, http.MethodPost, "/api/projects/"+project.ID+"/autonomous/planning/start", body), "id", project.ID)
+	w := httptest.NewRecorder()
+	testHandler.StartProjectAutonomousPlanning(w, req)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("planning start status = %d, want 202: %s", w.Code, w.Body.String())
+	}
+	var approved bool
+	if err := testPool.QueryRow(ctx, `
+		SELECT autonomous_project_specification_approved(h.specification_revision_id)
+		FROM autonomous_project_specification_head h
+		WHERE h.workspace_id=$1 AND h.project_id=$2
+	`, workspaceID, projectID).Scan(&approved); err != nil {
+		t.Fatalf("read approved specification head: %v", err)
+	}
+	if !approved {
+		t.Fatal("reviewed project description was not recorded as a locally approved specification")
+	}
+	var requirementText string
+	if err := testPool.QueryRow(ctx, `
+		SELECT r.specification->'requirements'->0->>'text'
+		FROM autonomous_project_specification_head h
+		JOIN autonomous_project_specification_revision r ON r.id=h.specification_revision_id
+		WHERE h.workspace_id=$1 AND h.project_id=$2
+	`, workspaceID, projectID).Scan(&requirementText); err != nil {
+		t.Fatalf("read approved specification requirement: %v", err)
+	}
+	if requirementText != description {
+		t.Fatalf("approved requirement = %q, want exact reviewed description", requirementText)
+	}
+	t.Log("PROJECT_DESCRIPTION_SCOPE_APPROVAL_START_PASS")
+}
+
+func TestStartProjectPlanningRejectsStaleReviewedProjectDescription(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	project := createProjectPermissionTestProject(t, "stale reviewed project description planning start")
+	workspaceID := parseUUID(testWorkspaceID)
+	projectID := parseUUID(project.ID)
+	currentDescription := "Current scope"
+	if _, err := testPool.Exec(ctx, `UPDATE project SET description=$2 WHERE id=$1`, projectID, currentDescription); err != nil {
+		t.Fatalf("set current project description: %v", err)
+	}
+	if _, err := testPool.Exec(ctx, `
+		INSERT INTO autonomous_project_team_draft (
+			project_id,workspace_id,plan,planner_name,status,confirmed_at,confirmed_by
+		) VALUES ($1,$2,'{}'::jsonb,'test planner','applied',now(),$3)
+	`, projectID, workspaceID, pgtype.UUID{Bytes: uuid.MustParse(testUserID), Valid: true}); err != nil {
+		t.Fatalf("seed applied team draft: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM autonomous_project_team_draft WHERE workspace_id=$1 AND project_id=$2`, workspaceID, projectID)
+		purgeApprovalEventsForProject(t, projectID)
+	})
+
+	body, err := json.Marshal(map[string]string{"approved_project_description": "Stale scope"})
+	if err != nil {
+		t.Fatalf("encode stale project description: %v", err)
+	}
+	req := withURLParam(newRequestAs(testUserID, http.MethodPost, "/api/projects/"+project.ID+"/autonomous/planning/start", body), "id", project.ID)
+	w := httptest.NewRecorder()
+	testHandler.StartProjectAutonomousPlanning(w, req)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("planning start status = %d, want 409: %s", w.Code, w.Body.String())
+	}
+	var revisionCount int
+	if err := testPool.QueryRow(ctx, `
+		SELECT count(*) FROM autonomous_project_specification_revision
+		WHERE workspace_id=$1 AND project_id=$2
+	`, workspaceID, projectID).Scan(&revisionCount); err != nil {
+		t.Fatalf("count project specification revisions: %v", err)
+	}
+	if revisionCount != 0 {
+		t.Fatalf("specification revisions = %d, want 0 for a stale scope review", revisionCount)
+	}
+	var startedAt pgtype.Timestamptz
+	if err := testPool.QueryRow(ctx, `SELECT continuation_started_at FROM autonomous_project_team_draft WHERE workspace_id=$1 AND project_id=$2`, workspaceID, projectID).Scan(&startedAt); err != nil {
+		t.Fatalf("read planning continuation state: %v", err)
+	}
+	if startedAt.Valid {
+		t.Fatal("planning continuation started with a stale scope review")
+	}
+	t.Log("PROJECT_DESCRIPTION_SCOPE_STALE_REJECTED_PASS")
 }

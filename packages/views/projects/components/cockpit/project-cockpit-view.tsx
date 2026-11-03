@@ -27,7 +27,7 @@ export interface ProjectCockpitViewProps {
   onConfirmTeam?: (assignments: AutonomousRoleRuntimeAssignment[]) => void;
   onReplanTeam?: () => void;
   isConfirmingTeam?: boolean;
-  onStartProjectPlanning?: () => void;
+  onStartProjectPlanning?: (approvedProjectDescription?: string) => void;
   isStartingProjectPlanning?: boolean;
   changeRequests?: ProjectLeaderChangeRequest[];
   onApproveChange?: (id: string) => void;
@@ -82,6 +82,7 @@ export function ProjectCockpitView({
       {snapshot?.enabled && (
         <ProjectBootstrapFlow
           snapshot={snapshot}
+          projectDescription={project.description}
           canControl={canControl}
           isConfirmingTeam={isConfirmingTeam}
           onConfirmTeam={onConfirmTeam}
