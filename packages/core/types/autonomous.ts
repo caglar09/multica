@@ -87,6 +87,14 @@ export interface AutonomousTeamPlanRole {
   capabilities?: string[];
   responsibilities?: string[];
   reason?: string;
+  required?: boolean;
+  authority?: {
+    allowed_write_globs: string[];
+    forbidden_globs?: string[];
+    can_execute_shell: boolean;
+    can_mutate_repo: boolean;
+    can_approve_qa: boolean;
+  };
 }
 
 export interface AutonomousTeamPlan {
@@ -124,6 +132,7 @@ export interface AutonomousTeamDraft {
   default_skill_ids: string[];
   created_at: string;
   updated_at: string;
+  selection_digest?: string;
   continuation_started_at: string | null;
   continuation_completed_at: string | null;
 }
@@ -207,10 +216,12 @@ export interface AutonomousProjectPlanNode {
   parent_epic_key: string | null;
   kind: string;
   title: string;
+  description?: string;
   status: string;
   priority: number;
   risk: string;
   required_role_family: string | null;
+  required_capabilities?: string[];
   assigned_role: string | null;
   assigned_agent_id: string | null;
   materialized_issue_id: string | null;
@@ -225,6 +236,169 @@ export interface AutonomousProjectPlanNode {
   updated_at: string;
 }
 
+export interface AutonomousProjectScopingQuestion {
+  id: string;
+  question: string;
+  suggested_answers: string[];
+}
+
+export interface AutonomousProjectScopingState {
+  status: "needs_input" | "processing" | "ready_for_approval" | "approved" | "unknown";
+  readiness_score: number;
+  missing_dimensions: string[];
+  turn_count: number;
+  questions: AutonomousProjectScopingQuestion[];
+  specification?: PortableProjectSpecification;
+  pending_task_id?: string | null;
+  session_id?: string;
+  task_id?: string;
+}
+
+export interface ApproveAutonomousProjectScopingResponse {
+  approved: boolean;
+  specification_revision_id: string;
+  specification_revision: number;
+  specification_digest: string;
+}
+
+export interface AutonomousProjectDocSyncInboxItem {
+  id: number;
+  path: string;
+  content: string;
+  digest: string;
+  previous_digest?: string | null;
+  status: string;
+  observed_at: string;
+  suggested_specification?: PortableProjectSpecification;
+  suggested_changed_fields?: string[];
+  suggested_plan?: {
+    goal: string;
+    specification: Record<string, unknown>;
+    policy: Record<string, unknown>;
+    nodes: Array<Record<string, unknown>>;
+    edges: Array<Record<string, unknown>>;
+  };
+  parse_error?: string;
+}
+
+export interface AutonomousProjectDocSyncInboxResponse {
+  items: AutonomousProjectDocSyncInboxItem[];
+  conflicts: AutonomousProjectDocSyncConflict[];
+  current_specification?: {
+    revision: number;
+    digest: string;
+    specification: PortableProjectSpecification | null;
+  } | null;
+  current_plan?: {
+    revision: number;
+    digest: string;
+    status: string;
+    plan: {
+      goal: string;
+      specification: Record<string, unknown>;
+      policy: Record<string, unknown>;
+      nodes: Array<Record<string, unknown>>;
+      edges: Array<Record<string, unknown>>;
+    };
+  } | null;
+}
+
+export interface AutonomousProjectDocSyncSummary {
+  status: "synced" | "syncing" | "conflict" | "failed" | "unknown";
+  pending_outbox: number;
+  pending_inbox: number;
+  documents: Array<{
+    daemon_id: string;
+    path: string;
+    status: string;
+    updated_at: string;
+  }>;
+}
+
+export interface AutonomousProjectDocSyncStatusResponse {
+  sync: AutonomousProjectDocSyncSummary;
+}
+
+export type ReviewAutonomousProjectDocSyncDecision =
+  | {
+      decision: "reject";
+      content_digest: string;
+    }
+  | {
+      decision: "stage_specification";
+      content_digest: string;
+      rationale: string;
+      base_specification_revision: number;
+      base_specification_digest: string;
+      changed_fields: string[];
+      specification: PortableProjectSpecification;
+      base_plan_revision?: never;
+      base_plan_digest?: never;
+      plan?: never;
+    }
+  | {
+      decision: "stage_specification";
+      content_digest: string;
+      rationale: string;
+      base_specification_revision: number;
+      base_specification_digest: string;
+      changed_fields: string[];
+      specification: PortableProjectSpecification;
+      base_plan_revision: number;
+      base_plan_digest: string;
+      plan: {
+        goal: string;
+        specification: Record<string, unknown>;
+        policy: Record<string, unknown>;
+        nodes: Array<Record<string, unknown>>;
+        edges: Array<Record<string, unknown>>;
+      };
+    }
+  | {
+      decision: "stage_plan";
+      content_digest: string;
+      rationale: string;
+      base_plan_revision: number;
+      base_plan_digest: string;
+      base_specification_revision: number;
+      base_specification_digest: string;
+      plan: {
+        goal: string;
+        specification: Record<string, unknown>;
+        policy: Record<string, unknown>;
+        nodes: Array<Record<string, unknown>>;
+        edges: Array<Record<string, unknown>>;
+      };
+    };
+
+export interface ReviewAutonomousProjectDocSyncResponse {
+  status: "rejected" | "staged";
+  change_request_id?: string;
+  specification_revision_id?: string;
+  specification_revision?: number;
+  specification_digest?: string;
+  plan_id?: string;
+  plan_revision?: number;
+  plan_digest?: string;
+}
+
+export interface AutonomousProjectDocSyncConflict {
+  daemon_id: string;
+  path: string;
+  details: Record<string, string>;
+  updated_at: string;
+}
+
+export interface AutonomousProjectDeliverableReview {
+  status: string;
+  evidence_digest: string;
+  requires_human_review: boolean;
+  risk: string;
+  diff_files: number;
+  diff_lines: number;
+  evidence: Record<string, unknown>;
+}
+
 export interface AutonomousProjectRequirement {
   id: string;
   text: string;
@@ -236,6 +410,7 @@ export interface AutonomousProjectPlanEdge {
   from: string;
   to: string;
   type: "hard" | "soft" | "artifact" | string;
+  required_artifact_type?: string;
 }
 
 export interface AutonomousProjectPlanSnapshot {
@@ -380,6 +555,8 @@ export interface AutonomousProjectSnapshot {
   decisions: AutonomousDecision[];
   plan: AutonomousProjectPlanSnapshot | null;
   specification: AutonomousProjectSpecificationApproval | null;
+  scoping?: AutonomousProjectScopingState | null;
+  deliverable_reviews?: Record<string, AutonomousProjectDeliverableReview>;
   quality_gates: AutonomousQualityGate[];
   deployments: AutonomousProjectDeployment[];
   escalations: AutonomousEscalation[];

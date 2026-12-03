@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/projectorchestration"
 	"github.com/multica-ai/multica/server/pkg/agent"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/remotemcp"
@@ -235,6 +236,66 @@ func (c *Client) ClaimTask(ctx context.Context, runtimeID string) (*Task, error)
 		return nil, err
 	}
 	return resp.Task, nil
+}
+
+type ProjectDocSyncJob struct {
+	ID              int64                                    `json:"id"`
+	ProjectID       string                                   `json:"project_id"`
+	LeaseToken      string                                   `json:"lease_token"`
+	RootPath        string                                   `json:"root_path"`
+	Documents       []projectorchestration.CanonicalDocument `json:"documents"`
+	PreviousDigests map[string]string                        `json:"previous_digests"`
+	BaseContents    map[string]string                        `json:"base_contents"`
+	SpecRevision    int64                                    `json:"spec_revision"`
+	PlanRevision    int64                                    `json:"plan_revision"`
+}
+
+type ProjectDocSyncSyncedDocument struct {
+	Content string `json:"content"`
+	Digest  string `json:"digest"`
+}
+
+type ProjectDocSyncConflict struct {
+	Path   string `json:"path"`
+	Digest string `json:"digest,omitempty"`
+}
+
+type ProjectDocSyncWatchTarget struct {
+	ProjectID       string            `json:"project_id"`
+	RootPath        string            `json:"root_path"`
+	PreviousDigests map[string]string `json:"previous_digests"`
+}
+
+func (c *Client) ListProjectDocSyncWatch(ctx context.Context, runtimeID string) ([]ProjectDocSyncWatchTarget, error) {
+	var resp struct {
+		Targets []ProjectDocSyncWatchTarget `json:"targets"`
+	}
+	path := fmt.Sprintf("/api/daemon/runtimes/%s/doc-sync/watch", runtimeID)
+	if err := c.postJSON(ctx, path, map[string]any{}, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Targets, nil
+}
+
+func (c *Client) IngestProjectDocSync(ctx context.Context, runtimeID, projectID, rootPath, path, content, digest, previousDigest string) error {
+	endpoint := fmt.Sprintf("/api/daemon/runtimes/%s/doc-sync/ingest", runtimeID)
+	return c.postJSON(ctx, endpoint, map[string]any{"project_id": projectID, "root_path": rootPath, "path": path, "content": content, "digest": digest, "previous_digest": previousDigest}, nil)
+}
+
+func (c *Client) ClaimProjectDocSync(ctx context.Context, runtimeID string) (*ProjectDocSyncJob, error) {
+	var resp struct {
+		Job *ProjectDocSyncJob `json:"job"`
+	}
+	path := fmt.Sprintf("/api/daemon/runtimes/%s/doc-sync/claim", runtimeID)
+	if err := c.postJSON(ctx, path, map[string]any{}, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Job, nil
+}
+
+func (c *Client) AckProjectDocSync(ctx context.Context, runtimeID string, job ProjectDocSyncJob, conflicts []ProjectDocSyncConflict, syncedDocuments map[string]ProjectDocSyncSyncedDocument) error {
+	path := fmt.Sprintf("/api/daemon/runtimes/%s/doc-sync/%d/ack", runtimeID, job.ID)
+	return c.postJSON(ctx, path, map[string]any{"lease_token": job.LeaseToken, "conflicts": conflicts, "synced_documents": syncedDocuments}, nil)
 }
 
 func (c *Client) ResolveRemoteMCPCredential(ctx context.Context, daemonToken, taskID, contributionID string) (http.Header, error) {

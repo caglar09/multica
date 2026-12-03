@@ -1,6 +1,7 @@
 package projectorchestration
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/util"
 )
+
+var ErrStaleDocumentPlanBase = errors.New("staged document plan base changed")
 
 var ErrPlanApprovalRequired = errors.New("autonomous project plan requires explicit approval before work can start")
 
@@ -149,8 +152,18 @@ func planMatchesHumanApprovedSpecificationHeadTx(ctx context.Context, tx pgx.Tx,
 }
 
 func ApprovePlanTx(ctx context.Context, tx pgx.Tx, workspaceID, projectID pgtype.UUID, digest, approvedBy string) (bool, error) {
+	return ApprovePlanTxWithSource(ctx, tx, workspaceID, projectID, digest, approvedBy,
+		"/api/projects/:id/autonomous/plan/approve", "Approved the current plan after exact digest validation")
+}
+
+// ApprovePlanTxWithSource records an exact plan approval from a named human
+// action while preserving the same digest, authority, and lifecycle checks.
+func ApprovePlanTxWithSource(ctx context.Context, tx pgx.Tx, workspaceID, projectID pgtype.UUID, digest, approvedBy, sourceEndpoint, rationale string) (bool, error) {
 	if tx == nil || !workspaceID.Valid || !projectID.Valid || digest == "" || approvedBy == "" {
 		return false, errors.New("plan approval requires a transaction, project, digest and approver")
+	}
+	if strings.TrimSpace(sourceEndpoint) == "" || strings.TrimSpace(rationale) == "" {
+		return false, errors.New("plan approval requires a source endpoint and rationale")
 	}
 	actorID, err := util.ParseUUID(approvedBy)
 	if err != nil || !actorID.Valid {
@@ -172,30 +185,29 @@ func ApprovePlanTx(ctx context.Context, tx pgx.Tx, workspaceID, projectID pgtype
 	}
 	var planID pgtype.UUID
 	var revision int64
-	err = tx.QueryRow(ctx, `
-		WITH latest AS (
-			SELECT id
-			FROM autonomous_project_plan
-			WHERE workspace_id = $1 AND project_id = $2
-			ORDER BY revision DESC
-			LIMIT 1
-		)
-		UPDATE autonomous_project_plan p
-		SET status = 'active', approved_at = now(), approved_by = $4, updated_at = now()
-		FROM latest
-		WHERE p.id = latest.id
-		  AND p.status = 'awaiting_approval'
-		  AND p.plan_digest = $3
-		  AND p.plan_digest = autonomous_project_plan_digest(p.id)
-		  AND p.specification_revision_id IS NOT NULL
-		  AND autonomous_project_specification_approved(p.specification_revision_id)
-		RETURNING p.id, p.revision
-	`, workspaceID, projectID, digest, approvedBy).Scan(&planID, &revision)
+	var sourceRevision string
+	var pendingStatus string
+	err = tx.QueryRow(ctx, `SELECT id,revision,source_revision,status FROM autonomous_project_plan WHERE workspace_id=$1 AND project_id=$2 ORDER BY revision DESC LIMIT 1 FOR UPDATE`, workspaceID, projectID).Scan(&planID, &revision, &sourceRevision, &pendingStatus)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
+	}
+	if pendingStatus != "awaiting_approval" {
+		return false, nil
+	}
+	if strings.HasPrefix(sourceRevision, "doc-sync:") {
+		if err := verifyStagedDocumentPlanBaseTx(ctx, tx, workspaceID, projectID, planID); err != nil {
+			return false, fmt.Errorf("%w: %v", ErrStaleDocumentPlanBase, err)
+		}
+	}
+	tag, err := tx.Exec(ctx, `UPDATE autonomous_project_plan p SET status='active',approved_at=now(),approved_by=$4,updated_at=now() WHERE p.id=$1 AND p.workspace_id=$2 AND p.project_id=$3 AND p.status='awaiting_approval' AND p.plan_digest=$5 AND p.plan_digest=autonomous_project_plan_digest(p.id) AND p.specification_revision_id IS NOT NULL AND autonomous_project_specification_approved(p.specification_revision_id)`, planID, workspaceID, projectID, approvedBy, digest)
+	if err != nil {
+		return false, err
+	}
+	if tag.RowsAffected() == 0 {
+		return false, nil
 	}
 	if err := RecordApprovalTx(ctx, tx, ApprovalEvent{
 		WorkspaceID:     workspaceID,
@@ -209,16 +221,82 @@ func ApprovePlanTx(ctx context.Context, tx pgx.Tx, workspaceID, projectID pgtype
 		ActorType:       "human",
 		ActorID:         actorID,
 		ActorDisplay:    util.UUIDToString(actorID),
-		Rationale:       "Approved the current plan after exact digest validation",
-		SourceEndpoint:  "/api/projects/:id/autonomous/plan/approve",
+		Rationale:       rationale,
+		SourceEndpoint:  sourceEndpoint,
 		Origin:          "local",
 	}); err != nil {
 		return false, fmt.Errorf("record human plan approval: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE autonomous_project_plan SET status='superseded',updated_at=now() WHERE workspace_id=$1 AND project_id=$2 AND id<>$3 AND revision<$4 AND status IN ('draft','active','blocked','awaiting_approval')`, workspaceID, projectID, planID, revision); err != nil {
+		return false, fmt.Errorf("supersede prior plan revisions after approval: %w", err)
 	}
 	if err := refreshReadyTx(ctx, tx, planID); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+func verifyStagedDocumentPlanBaseTx(ctx context.Context, tx pgx.Tx, workspaceID, projectID, candidateID pgtype.UUID) error {
+	var inboxID int64
+	var baseID pgtype.UUID
+	var baseRevision int64
+	var baseDigest string
+	if err := tx.QueryRow(ctx, `SELECT id,staged_base_plan_id,staged_base_plan_revision,staged_base_plan_digest FROM autonomous_project_doc_sync_inbox WHERE workspace_id=$1 AND project_id=$2 AND staged_plan_id=$3 AND status='staged' FOR UPDATE`, workspaceID, projectID, candidateID).Scan(&inboxID, &baseID, &baseRevision, &baseDigest); err != nil {
+		return errors.New("staged document proposal or base snapshot is missing")
+	}
+	var sourceRevision int64
+	var sourceStatus, sourceDigest string
+	if err := tx.QueryRow(ctx, `SELECT revision,status,plan_digest FROM autonomous_project_plan WHERE id=$1 AND workspace_id=$2 AND project_id=$3 FOR UPDATE`, baseID, workspaceID, projectID).Scan(&sourceRevision, &sourceStatus, &sourceDigest); err != nil {
+		return errors.New("base plan revision is no longer available")
+	}
+	if sourceRevision != baseRevision || sourceDigest != baseDigest || (sourceStatus != "active" && sourceStatus != "awaiting_approval") {
+		return errors.New("base plan revision changed or is no longer active")
+	}
+	var actualDigest string
+	if err := tx.QueryRow(ctx, `SELECT autonomous_project_plan_digest($1)`, baseID).Scan(&actualDigest); err != nil {
+		return err
+	}
+	if actualDigest != baseDigest {
+		return errors.New("base plan digest no longer matches")
+	}
+	// Lock source and candidate nodes in stable order so task transitions cannot
+	// race the execution-state comparison and approval commit.
+	for _, id := range []pgtype.UUID{baseID, candidateID} {
+		rows, err := tx.Query(ctx, `SELECT id FROM autonomous_project_plan_node WHERE plan_id=$1 ORDER BY node_key FOR UPDATE`, id)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var nodeID pgtype.UUID
+			if err := rows.Scan(&nodeID); err != nil {
+				rows.Close()
+				return err
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+	}
+	load := func(id pgtype.UUID) ([]byte, error) {
+		var snapshot []byte
+		err := tx.QueryRow(ctx, `SELECT COALESCE(jsonb_agg(jsonb_build_object('node_key',node_key,'logical_node_id',logical_node_id,'is_epic',is_epic,'parent_epic_key',parent_epic_key,'kind',kind,'title',title,'description',description,'priority',priority,'required_role_family',required_role_family,'required_capabilities',required_capabilities,'acceptance_criteria',acceptance_criteria,'requirement_ids',requirement_ids,'risk_level',risk_level,'max_attempts',max_attempts,'status',status,'materialized_issue_id',materialized_issue_id,'assigned_role',assigned_role,'assigned_agent_id',assigned_agent_id,'attempt',attempt,'ready_at',ready_at,'started_at',started_at,'completed_at',completed_at,'blocked_category',blocked_category,'blocked_reason',blocked_reason,'evidence_bundle',evidence_bundle,'evidence_digest',evidence_digest,'human_review_required',human_review_required,'evidence_gate_enforced',evidence_gate_enforced) ORDER BY node_key),'[]'::jsonb) FROM autonomous_project_plan_node WHERE plan_id=$1 AND (status NOT IN ('pending','ready') OR materialized_issue_id IS NOT NULL)`, id).Scan(&snapshot)
+		return snapshot, err
+	}
+	baseState, err := load(baseID)
+	if err != nil {
+		return err
+	}
+	candidateState, err := load(candidateID)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(baseState, candidateState) {
+		return errors.New("started task or evidence state changed since the document plan was staged")
+	}
+	_ = inboxID
+	return nil
 }
 
 func requiresHumanPlanApproval(plan Plan, sourceKind, sourceRevision string, revision int64) bool {

@@ -36,7 +36,7 @@ func hierarchicalRequirement() ProjectSpecification {
 func hierarchicalTaskOutput() string {
 	return `{"nodes":[
 		{"key":"catalog_implementation","is_epic":false,"parent_epic_key":"catalog_epic","requirement_ids":["REQ-1"],"kind":"implementation","title":"Implement catalog browsing","description":"Build catalog browsing for users.","priority":50,"required_capabilities":[],"acceptance_criteria":["Users can browse catalog items"],"risk":"low","max_attempts":3},
-		{"key":"catalog_review","is_epic":false,"parent_epic_key":"catalog_epic","requirement_ids":["REQ-1"],"kind":"review","title":"Review catalog browsing","description":"Independently verify the implementation.","priority":40,"required_capabilities":[],"acceptance_criteria":["The implementation meets the catalog acceptance criteria"],"risk":"low","max_attempts":3}
+		{"key":"catalog_review","is_epic":false,"parent_epic_key":"catalog_epic","requirement_ids":["REQ-1"],"kind":"review","title":"Review catalog browsing","description":"Independently verify the implementation.","priority":40,"required_capabilities":[],"acceptance_criteria":["Users can browse catalog items"],"risk":"low","max_attempts":3}
 	],"edges":[{"from":"catalog_implementation","to":"catalog_review","type":"hard"}]}`
 }
 
@@ -176,7 +176,9 @@ func TestHierarchicalPlanning_TotalGraphIntegrity(t *testing.T) {
 	if err := fixture.pool.QueryRow(fixture.ctx, `SELECT count(*) FROM autonomous_project_plan_edge WHERE plan_id=$1::uuid AND from_node_key='catalog_epic' AND to_node_key='follow_up_epic'`, stored.ID).Scan(&edgeCount); err != nil || edgeCount != 1 {
 		t.Fatalf("preserved Epic dependency edge count = %d, err=%v", edgeCount, err)
 	}
-	if _, err := fixture.pool.Exec(fixture.ctx, `UPDATE autonomous_project_plan_node SET status='completed' WHERE plan_id=$1::uuid AND parent_epic_key='catalog_epic'`, stored.ID); err != nil {
+	// This fixture models child work that was already running when the
+	// evidence-gate rollout migration classified in-flight nodes for completion.
+	if _, err := fixture.pool.Exec(fixture.ctx, `UPDATE autonomous_project_plan_node SET evidence_gate_enforced=FALSE,status='completed' WHERE plan_id=$1::uuid AND parent_epic_key='catalog_epic'`, stored.ID); err != nil {
 		t.Fatalf("complete Epic child Tasks: %v", err)
 	}
 	if err := fixture.store.RefreshReady(fixture.ctx, fixture.workspaceID, fixture.projectID); err != nil {

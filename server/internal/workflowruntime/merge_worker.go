@@ -47,6 +47,13 @@ func (r *Runtime) ProcessProjectMergeQueue(
 		if err != nil || verdict.Verdict != "approved" {
 			continue
 		}
+		canQueue, err := r.sealReviewedTaskEvidence(ctx, candidate, reviewTaskID)
+		if err != nil {
+			return projectorchestration.MergeResult{}, err
+		}
+		if !canQueue {
+			continue
+		}
 		if _, err := r.projectStore.EnqueueReviewedChangeSet(ctx, candidate, reviewTaskID); err != nil {
 			return projectorchestration.MergeResult{}, err
 		}

@@ -20,6 +20,33 @@ const snapshot = {
 } as unknown as AutonomousProjectSnapshot;
 
 describe("ProjectBootstrapFlow scope approval", () => {
+	it("keeps planning unavailable while the Project Manager is processing a scope turn", () => {
+		const processingSnapshot = {
+			...snapshot,
+			specification: { status: "approved" },
+			scoping: {
+				status: "processing",
+				specification: { goal: "Current conversational scope" },
+			},
+		} as unknown as AutonomousProjectSnapshot;
+		const onStartProjectPlanning = vi.fn();
+
+		renderWithI18n(
+			<ProjectBootstrapFlow
+				snapshot={processingSnapshot}
+				projectDescription="Legacy project description"
+				canControl
+				onOpenLeaderChat={vi.fn()}
+				onStartProjectPlanning={onStartProjectPlanning}
+			/>,
+		);
+
+		expect(screen.getByRole("status")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Start task planning" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Review scope" })).not.toBeInTheDocument();
+		expect(onStartProjectPlanning).not.toHaveBeenCalled();
+	});
+
 	it("shows the exact project description and only starts after explicit approval", async () => {
 		const user = userEvent.setup();
 		const onStartProjectPlanning = vi.fn();

@@ -385,11 +385,30 @@ func buildCodexArgs(opts ExecOptions, logger *slog.Logger) []string {
 		launchArgs = enforceCodexFastMode(launchArgs, logger)
 	}
 	if opts.ReadOnly {
-		// Append last so an inherited workspace-write setting cannot outvote
-		// the server-owned Project Manager policy.
-		launchArgs = append(launchArgs, "--sandbox", "read-only")
+		// app-server does not accept the CLI-level --sandbox flag. Keep the
+		// server-owned policy in thread/start or thread/resume instead, and
+		// remove inherited CLI overrides so they cannot conflict with it.
+		launchArgs = removeCodexSandboxArgs(launchArgs)
 	}
 	return append(args, launchArgs...)
+}
+
+func removeCodexSandboxArgs(args []string) []string {
+	filtered := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--sandbox" {
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(arg, "--sandbox=") {
+			continue
+		}
+		filtered = append(filtered, arg)
+	}
+	return filtered
 }
 
 // NormalizeCodexLaunchArgs returns the user-supplied Codex args (extra then
@@ -2021,6 +2040,9 @@ func (c *codexClient) startOrResumeThread(ctx context.Context, opts ExecOptions,
 			// We need the thread ID, not an unbounded single-line turns payload.
 			"excludeTurns": true,
 		}
+		if opts.ReadOnly {
+			resumeParams["sandbox"] = "read-only"
+		}
 		// Explicit override of the persisted reasoning effort: without
 		// this, a Codex resume silently reuses whatever level the prior
 		// session was created with, even when the user has flipped the
@@ -2085,6 +2107,9 @@ func (c *codexClient) startOrResumeThread(ctx context.Context, opts ExecOptions,
 		"includeApplyPatchTool":  nil,
 		"experimentalRawEvents":  false,
 		"persistExtendedHistory": true,
+	}
+	if opts.ReadOnly {
+		startParams["sandbox"] = "read-only"
 	}
 	applyCodexReasoningEffort(startParams, opts.ThinkingLevel)
 	applyCodexServiceTier(startParams, opts.ServiceTier)

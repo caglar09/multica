@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,6 +35,203 @@ type projectPlanMutationTxStarter struct {
 type countingProjectPlanExecutor struct{ calls int }
 
 type issueCreateEntryCounter struct{ calls int }
+
+func TestProjectDirectTaskHandoffUsesNodeKindContract(t *testing.T) {
+	review := projectDirectTaskHandoff(projectorchestration.NodeReview, "review")
+	for _, required := range []string{
+		"verdict (approved|changes_requested)",
+		"acceptance_criteria_checklist",
+		"requirement_attestations",
+		"Copy each requirement_attestations entry exactly from the authoritative canonical review context as a bare canonical ID",
+		`"REQ-1" or "REQ-5"`,
+		"with no colon, description, or explanatory prose",
+		"all-or-none optional group",
+		"approved verdict must have no blocking findings",
+		"changes_requested must have at least one blocking finding",
+		"No markdown fence or surrounding prose.",
+	} {
+		if !strings.Contains(review, required) {
+			t.Errorf("review handoff contract missing %q: %s", required, review)
+		}
+	}
+	if strings.Contains(review, "changed_files") || strings.Contains(review, "commit_sha") {
+		t.Fatalf("review handoff contains implementation-only fields: %s", review)
+	}
+	validReview := `{"verdict":"approved","summary":"All criteria are met.","goal_alignment_score":95,"goal_alignment_rationale":"The implementation meets the stated requirement.","requirement_attestations":["REQ-1"],"acceptance_criteria_checklist":[{"criterion":"The feature works","passed":true,"proof_ref":"test:1"}],"findings":[]}`
+	if _, err := parseReviewVerdict(wrappedOutput(validReview)); err != nil {
+		t.Fatalf("parse prompt-shaped review output: %v", err)
+	}
+
+	implementation := projectDirectTaskHandoff(projectorchestration.NodeImplementation, "implementation")
+	for _, required := range []string{"decisions (string[])", "changed_files (string[])", "commit_sha (string)", "tests ({name,status,evidence}[]"} {
+		if !strings.Contains(implementation, required) {
+			t.Errorf("implementation handoff contract missing %q: %s", required, implementation)
+		}
+	}
+	if strings.Contains(implementation, "acceptance_criteria_checklist") || strings.Contains(implementation, "verdict (approved|changes_requested)") {
+		t.Fatalf("implementation handoff contains review-only fields: %s", implementation)
+	}
+}
+
+func TestRestartRequeuesCancelledDirectProjectTask(t *testing.T) {
+	fixture := newAutonomousDeploymentBridgeFixture(t)
+	ctx := fixture.ctx
+	projectFixture := testutil.New(fixture.pool, fixture.workspaceIDText, fixture.ownerID)
+	runtimeID := projectFixture.Runtime(t, "stalled project task runtime")
+	agentID := d2ParseUUID(t, projectFixture.Agent(t, "Code Reviewer", runtimeID))
+	issueID := d2ParseUUID(t, projectFixture.Issue(t, "Stalled review task", testutil.Cols{
+		"project_id": fixture.projectIDText,
+	}))
+	stalledNodeID := pgtype.UUID{Bytes: [16]byte(uuid.New()), Valid: true}
+
+	if _, err := fixture.pool.Exec(ctx, `
+		INSERT INTO autonomous_project_plan_node (
+			id,plan_id,workspace_id,project_id,node_key,kind,title,status,attempt,max_attempts,
+			materialized_issue_id,assigned_agent_id,assigned_role,human_review_required
+		) VALUES ($1,$2,$3,$4,'stalled-review','review','Review stalled implementation','running',2,3,$5,$6,'code_reviewer',FALSE)
+	`, stalledNodeID, fixture.planID, fixture.workspaceID, fixture.projectID, issueID, agentID); err != nil {
+		t.Fatalf("seed stalled review node: %v", err)
+	}
+	if _, err := fixture.pool.Exec(ctx, `
+		UPDATE autonomous_project_budget SET total_attempts=2
+		WHERE workspace_id=$1 AND project_id=$2
+	`, fixture.workspaceID, fixture.projectID); err != nil {
+		t.Fatalf("seed project attempt budget: %v", err)
+	}
+	if _, err := fixture.pool.Exec(ctx, `
+		UPDATE issue SET status='in_progress', revision=revision+1 WHERE id=$1
+	`, issueID); err != nil {
+		t.Fatalf("mark stalled review issue in progress: %v", err)
+	}
+	if _, err := fixture.pool.Exec(ctx, `
+		INSERT INTO agent_task_queue (agent_id, issue_id, runtime_id, status, workflow_step, completed_at)
+		VALUES ($1,$2,$3,'cancelled','in_progress',now()+interval '1 second')
+	`, agentID, issueID, d2ParseUUID(t, runtimeID)); err != nil {
+		t.Fatalf("seed cancelled direct task: %v", err)
+	}
+	approveAutonomousDeploymentBridgeFixturePlan(t, fixture)
+
+	store := projectorchestration.NewStore(fixture.pool)
+	var wg sync.WaitGroup
+	results := make(chan int, 2)
+	errCh := make(chan error, 2)
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resumed, err := store.ResumeCancelledReviewNodes(ctx, fixture.workspaceID, fixture.projectID)
+			if err != nil {
+				errCh <- err
+				return
+			}
+			results <- resumed
+		}()
+	}
+	wg.Wait()
+	close(results)
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("requeue stalled direct project task: %v", err)
+	}
+	totalResumed := 0
+	for resumed := range results {
+		totalResumed += resumed
+	}
+	if totalResumed != 1 {
+		t.Fatalf("concurrent direct project task recoveries resumed %d nodes, want 1", totalResumed)
+	}
+	var status string
+	var attempt int
+	if err := fixture.pool.QueryRow(ctx, `
+		SELECT status,attempt FROM autonomous_project_plan_node WHERE id=$1
+	`, stalledNodeID).Scan(&status, &attempt); err != nil {
+		t.Fatalf("read recovered project node: %v", err)
+	}
+	if status != "ready" || attempt != 1 {
+		t.Fatalf("recovered node state = (%q,%d), want (ready,1)", status, attempt)
+	}
+	var totalAttempts int
+	if err := fixture.pool.QueryRow(ctx, `
+		SELECT total_attempts FROM autonomous_project_budget
+		WHERE workspace_id=$1 AND project_id=$2
+	`, fixture.workspaceID, fixture.projectID).Scan(&totalAttempts); err != nil {
+		t.Fatalf("read recovered project budget: %v", err)
+	}
+	if totalAttempts != 1 {
+		t.Fatalf("project total attempts = %d, want 1 after releasing cancelled claim", totalAttempts)
+	}
+	if resumed, err := store.ResumeCancelledReviewNodes(ctx, fixture.workspaceID, fixture.projectID); err != nil {
+		t.Fatalf("repeat cancelled review recovery: %v", err)
+	} else if resumed != 0 {
+		t.Fatalf("repeat cancelled review recovery resumed %d nodes, want 0", resumed)
+	}
+}
+
+func TestResumeCancelledReviewNodesRejectsUnsafeCandidates(t *testing.T) {
+	fixture := newAutonomousDeploymentBridgeFixture(t)
+	ctx := fixture.ctx
+	projectFixture := testutil.New(fixture.pool, fixture.workspaceIDText, fixture.ownerID)
+	runtimeID := projectFixture.Runtime(t, "stalled project task guard runtime")
+	agentID := d2ParseUUID(t, projectFixture.Agent(t, "Code Reviewer", runtimeID))
+	cases := []struct {
+		key          string
+		kind         string
+		issueStatus  string
+		taskStatus   string
+		nodeUpdate   string
+		taskComplete string
+	}{
+		{key: "stale-cancel", kind: "review", issueStatus: "in_progress", taskStatus: "cancelled", nodeUpdate: "now()+interval '1 second'", taskComplete: "now()"},
+		{key: "active-task", kind: "review", issueStatus: "in_progress", taskStatus: "queued", nodeUpdate: "now()-interval '1 minute'"},
+		{key: "terminal-issue", kind: "review", issueStatus: "done", taskStatus: "cancelled", nodeUpdate: "now()-interval '1 minute'", taskComplete: "now()"},
+		{key: "non-review", kind: "implementation", issueStatus: "in_progress", taskStatus: "cancelled", nodeUpdate: "now()-interval '1 minute'", taskComplete: "now()"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.key, func(t *testing.T) {
+			issueID := d2ParseUUID(t, projectFixture.Issue(t, tc.key, testutil.Cols{"project_id": fixture.projectIDText}))
+			nodeID := pgtype.UUID{Bytes: [16]byte(uuid.New()), Valid: true}
+			nodeSQL := fmt.Sprintf(`
+				INSERT INTO autonomous_project_plan_node (
+					id,plan_id,workspace_id,project_id,node_key,kind,title,status,attempt,max_attempts,
+					materialized_issue_id,assigned_agent_id,assigned_role,human_review_required,updated_at
+				) VALUES ($1,$2,$3,$4,$5,$6,$5,'running',1,3,$7,$8,'code_reviewer',FALSE,%s)
+			`, tc.nodeUpdate)
+			if _, err := fixture.pool.Exec(ctx, nodeSQL, nodeID, fixture.planID, fixture.workspaceID,
+				fixture.projectID, tc.key, tc.kind, issueID, agentID); err != nil {
+				t.Fatalf("seed guarded project node: %v", err)
+			}
+			if _, err := fixture.pool.Exec(ctx, `UPDATE issue SET status=$2,revision=revision+1 WHERE id=$1`, issueID, tc.issueStatus); err != nil {
+				t.Fatalf("seed guarded project issue status: %v", err)
+			}
+			if tc.taskStatus == "queued" {
+				if _, err := fixture.pool.Exec(ctx, `
+					INSERT INTO agent_task_queue (agent_id,issue_id,runtime_id,status,workflow_step)
+					VALUES ($1,$2,$3,'queued','in_progress')
+				`, agentID, issueID, d2ParseUUID(t, runtimeID)); err != nil {
+					t.Fatalf("seed active guarded project task: %v", err)
+				}
+			} else {
+				taskSQL := fmt.Sprintf(`
+					INSERT INTO agent_task_queue (agent_id,issue_id,runtime_id,status,workflow_step,completed_at)
+					VALUES ($1,$2,$3,'cancelled','in_progress',%s)
+				`, tc.taskComplete)
+				if _, err := fixture.pool.Exec(ctx, taskSQL, agentID, issueID, d2ParseUUID(t, runtimeID)); err != nil {
+					t.Fatalf("seed guarded cancelled project task: %v", err)
+				}
+			}
+		})
+	}
+	approveAutonomousDeploymentBridgeFixturePlan(t, fixture)
+
+	store := projectorchestration.NewStore(fixture.pool)
+	resumed, err := store.ResumeCancelledReviewNodes(ctx, fixture.workspaceID, fixture.projectID)
+	if err != nil {
+		t.Fatalf("recover guarded project nodes: %v", err)
+	}
+	if resumed != 0 {
+		t.Fatalf("unsafe project node recovery count = %d, want 0", resumed)
+	}
+}
 
 func (c *issueCreateEntryCounter) Gate(context.Context, uuid.UUID, entitlement.GateName) entitlement.Decision {
 	c.calls++

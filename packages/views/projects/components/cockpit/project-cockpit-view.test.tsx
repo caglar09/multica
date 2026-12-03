@@ -77,6 +77,7 @@ const MOCK_SNAPSHOT = {
   control: {
     paused: false,
   },
+  specification: { status: "approved", is_proposal: false },
   team: {
     members: [
       {
@@ -179,6 +180,120 @@ const MOCK_CHANGES: ProjectLeaderChangeRequest[] = [
 ];
 
 describe("ProjectCockpitView", () => {
+  it("waits for the autonomous snapshot and keeps scoping read-only without control permission", () => {
+    const onAdvanceScoping = vi.fn();
+    const { rerender } = renderWithI18n(
+      <ProjectCockpitView
+        project={MOCK_PROJECT}
+        snapshot={undefined}
+        canControl={false}
+        onNavigateTab={vi.fn()}
+        onOpenLeaderChat={vi.fn()}
+        onAdvanceScoping={onAdvanceScoping}
+      />,
+    );
+
+    expect(screen.queryByText("Project discovery")).not.toBeInTheDocument();
+
+    rerender(
+      <ProjectCockpitView
+        project={MOCK_PROJECT}
+        snapshot={{
+          ...MOCK_SNAPSHOT,
+          scoping: {
+            status: "needs_input",
+            readiness_score: 40,
+            missing_dimensions: ["goal"],
+            turn_count: 1,
+            questions: [],
+          },
+        } as unknown as AutonomousProjectSnapshot}
+        canControl={false}
+        onNavigateTab={vi.fn()}
+        onOpenLeaderChat={vi.fn()}
+        onAdvanceScoping={onAdvanceScoping}
+      />,
+    );
+
+    expect(screen.getByText("Project discovery")).toBeInTheDocument();
+    expect(screen.getByText("Specification readiness: 40%")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Your answer" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Continue discovery" })).not.toBeInTheDocument();
+    expect(onAdvanceScoping).not.toHaveBeenCalled();
+  });
+
+  it("submits scoping turns from the loaded cockpit snapshot for an authorized operator", async () => {
+    const user = userEvent.setup();
+    const onAdvanceScoping = vi.fn(async () => ({
+      status: "processing" as const,
+      readiness_score: 40,
+      missing_dimensions: ["goal"],
+      turn_count: 2,
+      questions: [],
+      pending_task_id: "task-2",
+    }));
+    renderWithI18n(
+      <ProjectCockpitView
+        project={MOCK_PROJECT}
+        snapshot={{
+          ...MOCK_SNAPSHOT,
+          scoping: {
+            status: "needs_input",
+            readiness_score: 40,
+            missing_dimensions: ["goal"],
+            turn_count: 1,
+            questions: [],
+          },
+        } as unknown as AutonomousProjectSnapshot}
+        canControl
+        isAdvancingScoping={false}
+        onNavigateTab={vi.fn()}
+        onOpenLeaderChat={vi.fn()}
+        onAdvanceScoping={onAdvanceScoping}
+      />,
+    );
+
+    await user.type(screen.getByRole("textbox", { name: "Your answer" }), "Internal operators need reports");
+    await user.click(screen.getByRole("button", { name: "Continue discovery" }));
+
+    expect(onAdvanceScoping).toHaveBeenCalledWith("Internal operators need reports");
+    expect(await screen.findByText("Project Leader is preparing a response…")).toBeInTheDocument();
+    expect((screen.getByRole("textbox", { name: "Your answer" }) as HTMLTextAreaElement).disabled).toBe(true);
+  });
+
+  it("shows discovery, specification review, and plan review together in the lifecycle stream", () => {
+    const onApproveSpecification = vi.fn();
+    const snapshot = {
+      ...MOCK_SNAPSHOT,
+      scoping: { status: "ready_for_approval", readiness_score: 100, missing_dimensions: [], turn_count: 3, questions: [], specification: { goal: "Deliver a project workspace", summary: "A workspace for planning", requirements: [{ id: "r1", text: "Track work", rationale: "Visibility", source: "conversation" }], non_functional_requirements: [], constraints: [], non_goals: [], definition_of_done: ["Work can be tracked"], acceptance_expectations: [] } },
+      specification: { revision_id: "spec-rev-1", revision: 1, digest: "spec-digest", source_kind: "project_leader", status: "awaiting_approval", is_proposal: true, change_request_id: "cr-1", specification: { goal: "Deliver a project workspace", summary: "A workspace for planning", requirements: [{ id: "r1", text: "Track work", rationale: "Visibility", source: "conversation" }], non_functional_requirements: [], constraints: [], non_goals: [], definition_of_done: ["Work can be tracked"], acceptance_expectations: [] }, approval_history: [] },
+      plan: { id: "plan-1", revision: 1, goal: "Deliver a project workspace", status: "awaiting_approval", plan_digest: "plan-digest", approved_at: null, approved_by: null, planner_name: "Project Leader", planner_model: null, specification: { summary: "A workspace for planning" }, policy: {}, nodes: [{ id: "node-1", key: "node-1", title: "Implement workspace", status: "pending", attempt: 0, max_attempts: 1, acceptance_criteria: ["Work can be tracked"] }], edges: [], updated_at: "2026-11-04T00:00:00Z" },
+    } as unknown as AutonomousProjectSnapshot;
+
+    renderWithI18n(
+      <ProjectCockpitView
+        project={MOCK_PROJECT}
+        snapshot={snapshot}
+        canControl
+        onNavigateTab={vi.fn()}
+        onOpenLeaderChat={vi.fn()}
+        onAdvanceScoping={vi.fn()}
+        onApproveSpecification={onApproveSpecification}
+        onRejectSpecification={vi.fn(async () => true)}
+        onApprovePlan={vi.fn()}
+      />,
+    );
+
+    const lifecycle = screen.getByRole("region", { name: "Project lifecycle" });
+    const discovery = within(lifecycle).getByText("Project discovery");
+    const specification = within(lifecycle).getByText("Specification approval");
+    const plan = within(lifecycle).getByText("Plan approval");
+    expect(discovery.compareDocumentPosition(specification) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(specification.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(lifecycle).getAllByRole("button", { name: "Approve specification" })).toHaveLength(1);
+    expect((within(lifecycle).getByRole("button", { name: "Approve this revision" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("puts project setup and management in the cockpit", () => {
     const onNavigateTab = vi.fn();
     const onOpenLeaderChat = vi.fn();
@@ -196,6 +311,7 @@ describe("ProjectCockpitView", () => {
     expect(screen.getByText("Project setup")).toBeInTheDocument();
     expect(screen.getByText("Team planning")).toBeInTheDocument();
     expect(screen.getByText("Project Manager thinking")).toBeInTheDocument();
+    expect(screen.getByText("Project Manager thinking").closest("li")?.querySelector(".animate-spin")).toBeNull();
 
     // Live squad stays in the management surface.
     expect(screen.getByText("Autonomous Squad")).toBeInTheDocument();
@@ -206,6 +322,24 @@ describe("ProjectCockpitView", () => {
     expect(screen.getByText("Sprint & Issue Velocity")).toBeInTheDocument();
     expect(screen.getByText("60%")).toBeInTheDocument();
 
+  });
+
+  it("shows the project manager as active after planning starts", () => {
+    renderWithI18n(
+      <ProjectCockpitView
+        project={MOCK_PROJECT}
+        snapshot={{
+          ...MOCK_SNAPSHOT,
+          draft: { continuation_started_at: "2026-11-04T06:00:00Z" },
+          plan: { nodes: [] },
+        } as unknown as AutonomousProjectSnapshot}
+        canControl={true}
+        onNavigateTab={vi.fn()}
+        onOpenLeaderChat={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Project Manager thinking").closest("li")?.querySelector(".animate-spin")).toBeTruthy();
   });
 
   it("requires an explicit approval before task planning begins", async () => {
@@ -225,6 +359,34 @@ describe("ProjectCockpitView", () => {
 
     await user.click(screen.getByRole("button", { name: "Start task planning" }));
     expect(onStartProjectPlanning).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not offer the project-description approval fallback when a scoping draft exists", () => {
+    renderWithI18n(
+      <ProjectCockpitView
+        project={MOCK_PROJECT}
+        snapshot={{
+          ...MOCK_SNAPSHOT,
+          specification: null,
+          scoping: {
+            status: "ready_for_approval",
+            readiness_score: 100,
+            missing_dimensions: [],
+            turn_count: 2,
+            questions: [],
+            specification: { goal: "Use the persisted draft", summary: "Current scoping draft", requirements: [], non_functional_requirements: [], constraints: [], non_goals: [], definition_of_done: [], acceptance_expectations: [] },
+          },
+        } as unknown as AutonomousProjectSnapshot}
+        canControl
+        onNavigateTab={vi.fn()}
+        onOpenLeaderChat={vi.fn()}
+        onAdvanceScoping={vi.fn()}
+        onStartProjectPlanning={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Use the persisted draft")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Review scope" })).not.toBeInTheDocument();
   });
 
   it("puts a paused execution and its next action at the top of the cockpit", async () => {
@@ -305,6 +467,7 @@ describe("ProjectCockpitView", () => {
       <WorkWaitingWidget
         snapshot={{
           ...MOCK_SNAPSHOT,
+          specification: { status: "approved", is_proposal: false },
           plan: {
             status: "active",
             nodes: [
@@ -491,6 +654,7 @@ describe("ProjectCockpitView", () => {
       ...MOCK_SNAPSHOT,
       draft: {
         status: "awaiting_configuration",
+        selection_digest: "team-digest-1",
         planner_name: "Mika",
         planner_model: "claude-3-7-sonnet",
         default_runtime_id: "rt-1",
@@ -561,6 +725,7 @@ describe("ProjectCockpitView", () => {
         expect.objectContaining({ role: "lead", runtime_id: "rt-1", model: undefined }),
         expect.objectContaining({ role: "backend", runtime_id: "rt-1", model: undefined }),
       ]),
+      "team-digest-1",
     );
   });
 });

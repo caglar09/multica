@@ -1,4 +1,8 @@
-import type { AutonomousRoleRuntimeAssignment, UpdateAutonomousBrainConfig } from "../types";
+import type {
+  AutonomousRoleRuntimeAssignment,
+  ReviewAutonomousProjectDocSyncDecision,
+  UpdateAutonomousBrainConfig,
+} from "../types";
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, errorCode } from "../api";
 import { useWorkspaceId } from "../hooks";
@@ -16,6 +20,43 @@ export function autonomousProjectOptions(wsId: string, projectId: string) {
     queryFn: () => api.getProjectAutonomous(projectId),
     refetchInterval: 5000,
     staleTime: 1500,
+  });
+}
+
+export function autonomousProjectDocSyncInboxOptions(wsId: string, projectId: string) {
+  return queryOptions({
+    queryKey: [...autonomousProjectKeys.detail(wsId, projectId), "doc-sync-inbox"] as const,
+    queryFn: () => api.getProjectAutonomousDocSyncInbox(projectId),
+    refetchInterval: 5000,
+  });
+}
+
+export function autonomousProjectDocSyncStatusOptions(wsId: string, projectId: string) {
+  return queryOptions({
+    queryKey: [...autonomousProjectKeys.detail(wsId, projectId), "doc-sync-status"] as const,
+    queryFn: () => api.getProjectAutonomousDocSyncStatus(projectId),
+    refetchInterval: 5000,
+  });
+}
+
+export function useReviewAutonomousProjectDocSyncInbox() {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  return useMutation({
+    mutationFn: ({ projectId, inboxId, review }: {
+      projectId: string;
+      inboxId: number;
+      review: ReviewAutonomousProjectDocSyncDecision;
+    }) => api.reviewProjectAutonomousDocSyncInbox(projectId, inboxId, review),
+    onSettled: (_data, _error, vars) => {
+      qc.invalidateQueries({
+        queryKey: [...autonomousProjectKeys.detail(wsId, vars.projectId), "doc-sync-inbox"],
+      });
+      qc.invalidateQueries({
+        queryKey: [...autonomousProjectKeys.detail(wsId, vars.projectId), "doc-sync-status"],
+      });
+      qc.invalidateQueries({ queryKey: autonomousProjectKeys.detail(wsId, vars.projectId) });
+    },
   });
 }
 
@@ -112,6 +153,59 @@ export function useApproveAutonomousProjectPlan() {
       });
     },
   });
+}
+
+function useAutonomousDraftMutation<TVariables, TData>(
+  mutationFn: (projectId: string, variables: TVariables) => Promise<TData>,
+) {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  return useMutation({
+    mutationFn: ({ projectId, ...variables }: { projectId: string } & TVariables) =>
+      mutationFn(projectId, variables as TVariables),
+    onSettled: (_data, _error, vars) => {
+      qc.invalidateQueries({ queryKey: autonomousProjectKeys.detail(wsId, vars.projectId) });
+    },
+  });
+}
+
+export function useAdvanceAutonomousScoping() {
+  return useAutonomousDraftMutation((projectId, vars: { message: string }) =>
+    api.advanceProjectAutonomousScoping(projectId, vars.message),
+  );
+}
+
+export function useApproveAutonomousProjectScoping() {
+  return useAutonomousDraftMutation((projectId, vars: { specification: import("../types").PortableProjectSpecification }) =>
+    api.approveProjectAutonomousScoping(projectId, vars.specification),
+  );
+}
+
+export function useUpdateAutonomousTeamDraft() {
+  return useAutonomousDraftMutation((projectId, vars: { plan: import("../types").AutonomousTeamPlan }) =>
+    api.updateProjectAutonomousTeamDraft(projectId, vars.plan),
+  );
+}
+
+export function useUpdateAutonomousPlanDraft() {
+  return useAutonomousDraftMutation((projectId, vars: { plan: import("../types").AutonomousProjectPlanSnapshot }) =>
+    api.updateProjectAutonomousPlanDraft(projectId, vars.plan),
+  );
+}
+
+export function useDecideAutonomousDeliverable() {
+  return useAutonomousDraftMutation((projectId, vars: {
+    nodeId: string;
+    decision: "approve" | "reject";
+    evidenceDigest: string;
+    rationale?: string;
+  }) => api.decideAutonomousProjectDeliverable(
+    projectId,
+    vars.nodeId,
+    vars.decision,
+    vars.evidenceDigest,
+    vars.rationale,
+  ));
 }
 
 export function useApproveAutonomousProjectSpecification() {
@@ -224,10 +318,12 @@ export function useConfirmAutonomousTeam() {
     mutationFn: ({
       projectId,
       assignments,
+      selectionDigest,
     }: {
       projectId: string;
       assignments: AutonomousRoleRuntimeAssignment[];
-    }) => api.confirmProjectAutonomousTeam(projectId, assignments),
+      selectionDigest: string;
+    }) => api.confirmProjectAutonomousTeam(projectId, assignments, selectionDigest),
     onSettled: (_data, _err, vars) => {
       qc.invalidateQueries({
         queryKey: autonomousProjectKeys.detail(wsId, vars.projectId),

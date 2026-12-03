@@ -55,12 +55,24 @@ type SpecificationRequirement struct {
 type ProjectSpecification struct {
 	Goal                      string                     `json:"goal"`
 	Summary                   string                     `json:"summary"`
+	Personas                  []string                   `json:"personas,omitempty"`
+	ScopeIn                   []string                   `json:"scope_in,omitempty"`
 	Requirements              []SpecificationRequirement `json:"requirements"`
 	NonFunctionalRequirements []string                   `json:"non_functional_requirements"`
 	Constraints               []string                   `json:"constraints"`
 	NonGoals                  []string                   `json:"non_goals"`
+	DeferredFeatures          []string                   `json:"deferred_features,omitempty"`
+	ArchitectureContract      ArchitectureContract       `json:"architecture_contract,omitempty"`
 	DefinitionOfDone          []string                   `json:"definition_of_done"`
 	AcceptanceExpectations    []string                   `json:"acceptance_expectations"`
+}
+
+type ArchitectureContract struct {
+	TargetPlatforms    []string `json:"target_platforms,omitempty"`
+	TechnologyStack    []string `json:"technology_stack,omitempty"`
+	DirectoryStructure []string `json:"directory_structure,omitempty"`
+	ForbiddenDeps      []string `json:"forbidden_deps,omitempty"`
+	ActiveADRs         []string `json:"active_adrs,omitempty"`
 }
 
 var (
@@ -108,13 +120,23 @@ func (s ProjectSpecification) LegacySpecification() Specification {
 	}
 	return Specification{
 		Summary:                   s.Summary,
+		Personas:                  append([]string(nil), s.Personas...),
+		ScopeIn:                   append([]string(nil), s.ScopeIn...),
 		Requirements:              requirements,
 		NonFunctionalRequirements: append([]string(nil), s.NonFunctionalRequirements...),
 		Constraints:               append([]string(nil), s.Constraints...),
 		DefinitionOfDone:          append([]string(nil), s.DefinitionOfDone...),
 		RequirementDetails:        append([]SpecificationRequirement(nil), s.Requirements...),
 		NonGoals:                  append([]string(nil), s.NonGoals...),
-		AcceptanceExpectations:    append([]string(nil), s.AcceptanceExpectations...),
+		DeferredFeatures:          append([]string(nil), s.DeferredFeatures...),
+		ArchitectureContract: ArchitectureContract{
+			TargetPlatforms:    append([]string(nil), s.ArchitectureContract.TargetPlatforms...),
+			TechnologyStack:    append([]string(nil), s.ArchitectureContract.TechnologyStack...),
+			DirectoryStructure: append([]string(nil), s.ArchitectureContract.DirectoryStructure...),
+			ForbiddenDeps:      append([]string(nil), s.ArchitectureContract.ForbiddenDeps...),
+			ActiveADRs:         append([]string(nil), s.ArchitectureContract.ActiveADRs...),
+		},
+		AcceptanceExpectations: append([]string(nil), s.AcceptanceExpectations...),
 	}
 }
 
@@ -125,12 +147,22 @@ func ProjectSpecificationFromPlan(plan Plan) (ProjectSpecification, error) {
 	spec := ProjectSpecification{
 		Goal:                      plan.Goal,
 		Summary:                   plan.Specification.Summary,
+		Personas:                  append([]string(nil), plan.Specification.Personas...),
+		ScopeIn:                   append([]string(nil), plan.Specification.ScopeIn...),
 		Requirements:              append([]SpecificationRequirement(nil), plan.Specification.RequirementDetails...),
 		NonFunctionalRequirements: append([]string(nil), plan.Specification.NonFunctionalRequirements...),
 		Constraints:               append([]string(nil), plan.Specification.Constraints...),
 		NonGoals:                  append([]string(nil), plan.Specification.NonGoals...),
-		DefinitionOfDone:          append([]string(nil), plan.Specification.DefinitionOfDone...),
-		AcceptanceExpectations:    append([]string(nil), plan.Specification.AcceptanceExpectations...),
+		DeferredFeatures:          append([]string(nil), plan.Specification.DeferredFeatures...),
+		ArchitectureContract: ArchitectureContract{
+			TargetPlatforms:    append([]string(nil), plan.Specification.ArchitectureContract.TargetPlatforms...),
+			TechnologyStack:    append([]string(nil), plan.Specification.ArchitectureContract.TechnologyStack...),
+			DirectoryStructure: append([]string(nil), plan.Specification.ArchitectureContract.DirectoryStructure...),
+			ForbiddenDeps:      append([]string(nil), plan.Specification.ArchitectureContract.ForbiddenDeps...),
+			ActiveADRs:         append([]string(nil), plan.Specification.ArchitectureContract.ActiveADRs...),
+		},
+		DefinitionOfDone:       append([]string(nil), plan.Specification.DefinitionOfDone...),
+		AcceptanceExpectations: append([]string(nil), plan.Specification.AcceptanceExpectations...),
 	}
 	if err := ValidateProjectSpecification(spec); err != nil {
 		return ProjectSpecification{}, err

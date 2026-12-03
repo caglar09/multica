@@ -16,6 +16,95 @@ import (
 
 var ErrBudgetExceeded = errors.New("autonomous project budget exhausted")
 
+const reviewableVerificationDependencySQL = `
+	 n.kind = 'review'
+	 AND dep.status = 'verification'
+	 AND dep.kind IN ('implementation','migration','integration')
+	 AND EXISTS (
+		SELECT 1
+		FROM autonomous_project_change_set c
+		WHERE c.plan_id = n.plan_id
+		  AND c.workspace_id = n.workspace_id
+		  AND c.project_id = n.project_id
+		  AND c.node_id = dep.id
+		  AND c.merge_status = 'ready'
+		  AND c.ready_at IS NOT NULL
+		  AND EXISTS (
+			SELECT 1
+			FROM autonomous_project_artifact handoff
+			WHERE handoff.workspace_id = c.workspace_id
+			  AND handoff.project_id = c.project_id
+			  AND handoff.plan_id = c.plan_id
+			  AND handoff.node_id = c.node_id
+			  AND handoff.artifact_type = 'implementation_handoff'
+			  AND handoff.status = 'active'
+			  AND handoff.valid = TRUE
+			  AND handoff.artifact_revision = dep.spec_revision
+			  AND handoff.content ->> 'task_id' = c.source_task_id::text
+		  )
+		  AND EXISTS (
+			SELECT 1
+			FROM autonomous_project_quality_gate_run q
+			WHERE q.workspace_id = c.workspace_id
+			  AND q.project_id = c.project_id
+			  AND q.plan_id = c.plan_id
+			  AND q.node_id = c.node_id
+			  AND q.gate_type = 'unit_test'
+			  AND q.required = TRUE
+			  AND q.evidence ->> 'policy_requirement' = 'true'
+			  AND q.evidence ->> 'source_task_id' = c.source_task_id::text
+			  AND q.evidence #>> '{runner_evidence,task_id}' = c.source_task_id::text
+			  AND q.evidence #>> '{runner_evidence,commit_sha}' = c.commit_sha
+			  AND q.evidence #>> '{runner_evidence,worktree_path}' = c.worktree_path
+			  AND q.evidence #>> '{runner_evidence,exit_code}' = '0'
+			  AND q.status = 'passed'
+			  AND q.commit_sha = c.commit_sha
+			  AND q.worktree_path = c.worktree_path
+			  AND q.exit_code = 0
+			  AND q.runner_type IN ('daemon_oci','webhook_oci')
+			  AND NULLIF(q.executed_command, '') IS NOT NULL
+			  AND NOT EXISTS (
+				SELECT 1
+				FROM autonomous_project_quality_gate_run newer
+				WHERE newer.workspace_id = q.workspace_id
+				  AND newer.project_id = q.project_id
+				  AND newer.plan_id = q.plan_id
+				  AND newer.node_id = q.node_id
+				  AND newer.gate_type = q.gate_type
+				  AND newer.required = TRUE
+				  AND newer.evidence ->> 'policy_requirement' = 'true'
+				  AND newer.evidence ->> 'source_task_id' = c.source_task_id::text
+				  AND (newer.updated_at, newer.id) > (q.updated_at, q.id)
+			  )
+		  )
+		  AND NOT EXISTS (
+			SELECT 1
+			FROM autonomous_project_quality_gate_run q
+			WHERE q.workspace_id = c.workspace_id
+			  AND q.project_id = c.project_id
+			  AND q.plan_id = c.plan_id
+			  AND q.node_id = c.node_id
+			  AND q.required = TRUE
+			  AND q.evidence ->> 'policy_requirement' = 'true'
+			  AND q.evidence ->> 'source_task_id' = c.source_task_id::text
+			  AND q.status <> 'passed'
+			  AND NOT EXISTS (
+				SELECT 1
+				FROM autonomous_project_quality_gate_run newer
+				WHERE newer.workspace_id = q.workspace_id
+				  AND newer.project_id = q.project_id
+				  AND newer.plan_id = q.plan_id
+				  AND newer.node_id = q.node_id
+				  AND newer.gate_type = q.gate_type
+				  AND newer.required = TRUE
+				  AND newer.evidence ->> 'policy_requirement' = 'true'
+				  AND newer.evidence ->> 'source_task_id' = c.source_task_id::text
+				  AND (newer.updated_at, newer.id) > (q.updated_at, q.id)
+			  )
+		  )
+	 )
+`
+
 const projectUnmergedCodeAncestorSQL = `
 	WITH RECURSIVE ancestors(node_id, node_key) AS (
 		SELECT dep.id, dep.node_key
@@ -518,11 +607,16 @@ func refreshReadyTx(ctx context.Context, tx pgx.Tx, planID pgtype.UUID) error {
 			WHERE e.plan_id = n.plan_id
 			  AND e.to_node_key = n.node_key
 			  AND (
-			      (e.dependency_type = 'hard' AND dep.status <> 'completed')
+			      (e.dependency_type = 'hard' AND dep.status <> 'completed'
+			       AND NOT (`+reviewableVerificationDependencySQL+`))
 			      OR (
 			          e.dependency_type = 'artifact'
 			          AND (
-			              dep.status <> 'completed'
+			              (dep.status <> 'completed'
+			               AND NOT (
+			                   e.required_artifact_type = 'implementation_handoff'
+			                   AND `+reviewableVerificationDependencySQL+`
+			               ))
 			              OR e.required_artifact_type IS NULL
 			              OR NOT EXISTS (
 			                  SELECT 1
@@ -555,7 +649,62 @@ func refreshReadyTx(ctx context.Context, tx pgx.Tx, planID pgtype.UUID) error {
 	if err != nil {
 		return fmt.Errorf("refresh ready project plan nodes: %w", err)
 	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE autonomous_project_plan_node epic
+		SET status='running', ready_at=NULL, started_at=COALESCE(started_at, now()), updated_at=now()
+		FROM autonomous_project_plan p
+		WHERE epic.plan_id=$1
+		  AND p.id=epic.plan_id
+		  AND autonomous_project_plan_executable(p.id)
+		  AND epic.is_epic=TRUE
+		  AND epic.status='ready'
+		  AND EXISTS (
+		      SELECT 1 FROM autonomous_project_plan_node child
+		      WHERE child.plan_id=epic.plan_id AND child.parent_epic_key=epic.node_key
+		  )
+	`, planID); err != nil {
+		return fmt.Errorf("resume ready project Epics with existing children: %w", err)
+	}
+	if err := reconcileCompletedEpicsTx(ctx, tx, planID); err != nil {
+		return fmt.Errorf("reconcile completed project Epics after resuming children: %w", err)
+	}
 	return nil
+}
+
+// CanStartReviewFromVerification reports whether a review node may inspect a
+// verified implementation before its change set is merged. The caller still
+// owns the normal predecessor decision freshness checks.
+func (s *Store) CanStartReviewFromVerification(
+	ctx context.Context,
+	workspaceID, projectID, planID, predecessorID pgtype.UUID,
+	reviewNodeKey string,
+) (bool, error) {
+	if s == nil || s.pool == nil {
+		return false, errors.New("project orchestration store is not configured")
+	}
+	var allowed bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM autonomous_project_plan_node n
+			JOIN autonomous_project_plan p ON p.id = n.plan_id
+			JOIN autonomous_project_plan_node dep
+			  ON dep.plan_id = n.plan_id AND dep.id = $5
+			JOIN autonomous_project_plan_edge e
+			  ON e.plan_id = n.plan_id AND e.workspace_id = n.workspace_id
+			 AND e.project_id = n.project_id AND e.from_node_key = dep.node_key
+			 AND e.to_node_key = n.node_key
+			 AND (e.dependency_type = 'hard' OR (
+			      e.dependency_type = 'artifact'
+			      AND e.required_artifact_type = 'implementation_handoff'
+			 ))
+			WHERE n.workspace_id = $1 AND n.project_id = $2 AND n.plan_id = $3
+			  AND n.node_key = $4
+			  AND p.status = 'active'
+			  AND `+reviewableVerificationDependencySQL+`
+		)
+	`, workspaceID, projectID, planID, reviewNodeKey, predecessorID).Scan(&allowed)
+	return allowed, err
 }
 
 func prepareExecutablePlanForRetryTx(ctx context.Context, tx pgx.Tx, planID pgtype.UUID) (bool, error) {
@@ -1121,17 +1270,24 @@ func (s *Store) ResumeBlockedNode(
 		SELECT NOT EXISTS (
 			SELECT 1
 			FROM autonomous_project_plan_edge e
+			JOIN autonomous_project_plan_node n
+			  ON n.plan_id = e.plan_id AND n.node_key = e.to_node_key
 			JOIN autonomous_project_plan_node dep
 			  ON dep.plan_id = e.plan_id
 			 AND dep.node_key = e.from_node_key
 			WHERE e.plan_id = $1
 			  AND e.to_node_key = $2
 			  AND (
-			      (e.dependency_type = 'hard' AND dep.status <> 'completed')
+			      (e.dependency_type = 'hard' AND dep.status <> 'completed'
+			       AND NOT (`+reviewableVerificationDependencySQL+`))
 			      OR (
 			          e.dependency_type = 'artifact'
 			          AND (
-			              dep.status <> 'completed'
+			              (dep.status <> 'completed'
+			               AND NOT (
+			                   e.required_artifact_type = 'implementation_handoff'
+			                   AND `+reviewableVerificationDependencySQL+`
+			               ))
 			              OR e.required_artifact_type IS NULL
 			              OR NOT EXISTS (
 			                  SELECT 1
@@ -1154,7 +1310,7 @@ func (s *Store) ResumeBlockedNode(
 			              )
 			          )
 			      )
-			  )
+			)
 		)
 	`, planID, nodeKey).Scan(&depsSatisfied); err != nil {
 		return false, err
@@ -1171,6 +1327,15 @@ func (s *Store) ResumeBlockedNode(
 			_ = tx.Rollback(ctx)
 			return false, nil
 		}
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE autonomous_project_plan_node
+		SET evidence_gate_enforced = TRUE, evidence_bundle = '{}'::jsonb,
+		    evidence_digest = NULL, human_review_required = FALSE
+		WHERE workspace_id = $1 AND project_id = $2 AND node_key = $3
+		  AND status = 'blocked' AND evidence_gate_enforced = FALSE
+	`, workspaceID, projectID, nodeKey); err != nil {
+		return false, err
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE autonomous_project_plan_node
@@ -1198,6 +1363,121 @@ func (s *Store) ResumeBlockedNode(
 // external dependency, budget). A Retry button must not become a back door
 // around deterministic project policy. If the issue is not materialized by
 // Project OS, true is returned so the issue-level workflow can recover normally.
+// ResumeCancelledReviewNodes returns review nodes to Ready only when the
+// current executable plan's latest review task was cancelled after the node
+// claim and no other task can still be working on the issue.
+func (s *Store) ResumeCancelledReviewNodes(
+	ctx context.Context,
+	workspaceID, projectID pgtype.UUID,
+) (int, error) {
+	if s == nil || s.pool == nil {
+		return 0, errors.New("project orchestration store is not configured")
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+
+	// ClaimReadyNode locks the project budget before updating a node. Keep the
+	// same lock order so recovery cannot deadlock with a concurrent scheduler.
+	var budgetLocked bool
+	err = tx.QueryRow(ctx, `
+		SELECT TRUE FROM autonomous_project_budget
+		WHERE workspace_id=$1 AND project_id=$2
+		FOR UPDATE
+	`, workspaceID, projectID).Scan(&budgetLocked)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return 0, err
+	}
+
+	rows, err := tx.Query(ctx, `
+		SELECT n.id
+		FROM autonomous_project_plan_node n
+		JOIN autonomous_project_plan p ON p.id=n.plan_id
+		JOIN issue i ON i.id=n.materialized_issue_id AND i.workspace_id=n.workspace_id
+		LEFT JOIN autonomous_project_control control
+		  ON control.workspace_id=n.workspace_id AND control.project_id=n.project_id
+		JOIN LATERAL (
+			SELECT task.status, task.completed_at
+			FROM agent_task_queue task
+			WHERE task.issue_id=n.materialized_issue_id
+			  AND task.agent_id=n.assigned_agent_id
+			ORDER BY task.created_at DESC, task.id DESC
+			LIMIT 1
+		) latest_task ON TRUE
+		WHERE n.workspace_id=$1
+		  AND n.project_id=$2
+		  AND p.status='active'
+		  AND p.revision=(
+			SELECT MAX(current.revision)
+			FROM autonomous_project_plan current
+			WHERE current.workspace_id=n.workspace_id AND current.project_id=n.project_id
+		  )
+		  AND autonomous_project_plan_executable(p.id)
+		  AND n.status='running'
+		  AND n.kind='review'
+		  AND n.is_epic=FALSE
+		  AND n.materialized_issue_id IS NOT NULL
+		  AND n.assigned_agent_id IS NOT NULL
+		  AND COALESCE(n.human_review_required,FALSE)=FALSE
+		  AND i.status='in_progress'
+		  AND COALESCE(control.paused,FALSE)=FALSE
+		  AND control.cancelled_at IS NULL
+		  AND latest_task.status='cancelled'
+		  AND latest_task.completed_at > n.updated_at
+		  AND NOT EXISTS (
+			SELECT 1
+			FROM agent_task_queue active_task
+			WHERE active_task.issue_id=n.materialized_issue_id
+			  AND active_task.status IN ('queued','dispatched','running','waiting_local_directory','deferred')
+		  )
+		ORDER BY n.updated_at, n.node_key
+		FOR UPDATE OF n,p SKIP LOCKED
+	`, workspaceID, projectID)
+	if err != nil {
+		return 0, fmt.Errorf("find cancelled project review nodes: %w", err)
+	}
+	nodeIDs := make([]pgtype.UUID, 0, 4)
+	for rows.Next() {
+		var nodeID pgtype.UUID
+		if err := rows.Scan(&nodeID); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		nodeIDs = append(nodeIDs, nodeID)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+
+	for _, nodeID := range nodeIDs {
+		if _, err := tx.Exec(ctx, `
+			UPDATE autonomous_project_plan_node
+			SET status='ready', attempt=GREATEST(attempt-1,0),
+			    started_at=NULL, ready_at=now(), blocked_reason=NULL, updated_at=now()
+			WHERE id=$1 AND status='running'
+		`, nodeID); err != nil {
+			return 0, fmt.Errorf("release cancelled project review node %s: %w", util.UUIDToString(nodeID), err)
+		}
+	}
+	if len(nodeIDs) > 0 {
+		if _, err := tx.Exec(ctx, `
+			UPDATE autonomous_project_budget
+			SET total_attempts=GREATEST(total_attempts-$3,0), updated_at=now()
+			WHERE workspace_id=$1 AND project_id=$2
+		`, workspaceID, projectID, len(nodeIDs)); err != nil {
+			return 0, fmt.Errorf("refund cancelled project review attempts: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return len(nodeIDs), nil
+}
+
 func (s *Store) ResumeNodeForWorkflowRetry(
 	ctx context.Context,
 	workspaceID, issueID pgtype.UUID,
@@ -1313,6 +1593,14 @@ func (s *Store) ResumeNodeForWorkflowRetry(
 		}
 	} else if !executable {
 		return false, tx.Commit(ctx)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE autonomous_project_plan_node
+		SET evidence_gate_enforced = TRUE, evidence_bundle = '{}'::jsonb,
+		    evidence_digest = NULL, human_review_required = FALSE
+		WHERE id = $1 AND evidence_gate_enforced = FALSE
+	`, nodeID); err != nil {
+		return false, err
 	}
 
 	if _, err := tx.Exec(ctx, `
@@ -1516,6 +1804,15 @@ func (s *Store) ResumePlanAfterNodeRetry(
 		return tx.Commit(ctx)
 	}
 	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE autonomous_project_plan_node
+		SET evidence_gate_enforced=TRUE, evidence_bundle='{}'::jsonb,
+		    evidence_digest=NULL, human_review_required=FALSE
+		WHERE plan_id=$1 AND evidence_gate_enforced=FALSE
+		  AND status IN ('ready','running','verification')
+	`, planID); err != nil {
 		return err
 	}
 	executable, err := prepareExecutablePlanForRetryTx(ctx, tx, planID)

@@ -7,6 +7,9 @@ import {
 	Brain,
 	Building2,
 	Check,
+	CircleAlert,
+	CircleCheck,
+	CircleHelp,
 	ChevronRight,
 	Copy,
 	Download,
@@ -14,6 +17,7 @@ import {
 	LayoutDashboard,
 	Link2,
 	ListTodo,
+	LoaderCircle,
 	Rocket,
 	MoreHorizontal,
 	PanelRight,
@@ -31,10 +35,12 @@ import {
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "@multica/ui/lib/utils";
+import { Badge } from "@multica/ui/components/ui/badge";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { toast } from "sonner";
 import { api, errorCode } from "@multica/core/api";
 import type { ProjectStatus, ProjectPriority } from "@multica/core/types";
+import { chatMessagesOptions } from "@multica/core/chat/queries";
 
 import { useAuthStore } from "@multica/core/auth";
 import { projectDetailOptions } from "@multica/core/projects/queries";
@@ -44,12 +50,16 @@ import { ProjectWorkflowControl } from "../../workflows/project-workflow-row";
 import { ProjectWorkflowMenu } from "../../workflows/project-workflow-menu";
 import {
 	autonomousProjectOptions,
+	autonomousProjectDocSyncStatusOptions,
 	projectLeaderChangesOptions,
 	projectLeaderChatOptions,
 	useApproveProjectLeaderChange,
 	useRejectProjectLeaderChange,
 	useResolveAutonomousEscalation,
 	useConfirmAutonomousTeam,
+	useUpdateAutonomousTeamDraft,
+	useUpdateAutonomousPlanDraft,
+	useDecideAutonomousDeliverable,
 	useStartAutonomousProjectPlanning,
 	usePauseAutonomousProject,
 	useResumeAutonomousProject,
@@ -59,8 +69,12 @@ import {
 	useRetryAutonomousAction,
 	useRerunAutonomousIssue,
 	useApproveAutonomousProjectPlan,
+	useApproveAutonomousProjectSpecification,
+	useRejectAutonomousProjectSpecification,
+	useApproveAutonomousProjectScoping,
+	useAdvanceAutonomousScoping,
 } from "@multica/core/projects";
-import type { AutonomousRoleRuntimeAssignment, Project } from "@multica/core/types";
+import type { AutonomousProjectPlanSnapshot, AutonomousProjectScopingState, AutonomousRoleRuntimeAssignment, AutonomousTeamPlan, Project } from "@multica/core/types";
 import {
 	useUpdateProject,
 	useDeleteProject,
@@ -196,6 +210,35 @@ function ProjectWorkflowPropRow({ project }: { project: Project }) {
 
 // ProjectDetail
 
+function DocSyncStatusBadge({
+	status,
+	labels,
+}: {
+	status: "synced" | "syncing" | "conflict" | "failed" | "unknown";
+	labels: Record<"synced" | "syncing" | "conflict" | "failed" | "unknown", string>;
+}) {
+	const Icon = status === "synced"
+		? CircleCheck
+		: status === "syncing"
+			? LoaderCircle
+		: status === "unknown"
+				? CircleHelp
+				: CircleAlert;
+
+	return (
+		<Badge
+			variant={status === "conflict" || status === "failed" ? "destructive" : "secondary"}
+			className="shrink-0 gap-1.5"
+			role="status"
+			aria-live="polite"
+			data-testid="project-doc-sync-status"
+		>
+			<Icon className={cn("size-3", status === "syncing" && "animate-spin")} aria-hidden="true" />
+			{labels[status]}
+		</Badge>
+	);
+}
+
 export function ProjectDetail({ projectId }: { projectId: string }) {
 	const { t } = useT("projects");
 	const statusLabels = useProjectStatusLabels();
@@ -210,6 +253,10 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 	const { data: autonomousSnapshot } = useQuery(
 		autonomousProjectOptions(wsId, projectId),
 	);
+	const { data: docSyncStatus } = useQuery({
+		...autonomousProjectDocSyncStatusOptions(wsId, projectId),
+		enabled: Boolean(autonomousSnapshot?.enabled),
+	});
 	const localDaemon = useLocalDaemonStatus();
 	const recordRecentContext = useRecentContextStore((s) => s.recordVisit);
 	useEffect(() => {
@@ -263,6 +310,8 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 	const [syncDialogOpen, setSyncDialogOpen] = useState(false);
 	const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
 	const [iconPickerOpen, setIconPickerOpen] = useState(false);
+	const [leaderRevisionPendingTaskId, setLeaderRevisionPendingTaskId] = useState<string | null>(null);
+	const [isLeaderRevisionSending, setIsLeaderRevisionSending] = useState(false);
 	const localProjectDirectory = useMemo(() => {
 		const directories = project?.working_directories ?? [];
 		if (directories.length === 0) return undefined;
@@ -306,6 +355,9 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 	const rejectLeaderChange = useRejectProjectLeaderChange();
 	const resolveEscalation = useResolveAutonomousEscalation();
 	const confirmTeam = useConfirmAutonomousTeam();
+	const updateTeamDraft = useUpdateAutonomousTeamDraft();
+	const updatePlanDraft = useUpdateAutonomousPlanDraft();
+	const decideDeliverable = useDecideAutonomousDeliverable();
 	const startProjectPlanning = useStartAutonomousProjectPlanning();
 	const pauseAutonomousProject = usePauseAutonomousProject();
 	const resumeAutonomousProject = useResumeAutonomousProject();
@@ -313,13 +365,87 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 	const replanAutonomousProject = useReplanAutonomousProject();
 	const restartAutonomousWorkflow = useRestartAutonomousWorkflow();
 	const approveAutonomousPlan = useApproveAutonomousProjectPlan();
+	const approveAutonomousSpecification = useApproveAutonomousProjectSpecification();
+	const rejectAutonomousSpecification = useRejectAutonomousProjectSpecification();
+	const approveAutonomousScoping = useApproveAutonomousProjectScoping();
+	const advanceAutonomousScoping = useAdvanceAutonomousScoping();
+	const leaderMessages = useQuery({
+		...chatMessagesOptions(leaderChat.data?.session.id ?? ""),
+		enabled: Boolean(autonomousSnapshot?.scoping && leaderChat.data?.session.id),
+		refetchInterval:
+			advanceAutonomousScoping.isPending ||
+			isLeaderRevisionSending ||
+			Boolean(leaderRevisionPendingTaskId) ||
+			autonomousSnapshot?.scoping?.status === "processing" ||
+			Boolean(autonomousSnapshot?.scoping?.pending_task_id)
+				? 1500
+				: false,
+	});
+	const refetchLeaderMessages = leaderMessages.refetch;
+	useEffect(() => {
+		if (
+			leaderRevisionPendingTaskId &&
+			leaderMessages.data?.some((message) => message.role === "assistant" && message.task_id === leaderRevisionPendingTaskId)
+		) setLeaderRevisionPendingTaskId(null);
+	}, [leaderMessages.data, leaderRevisionPendingTaskId]);
 	const retryAutonomousAction = useRetryAutonomousAction();
 	const rerunAutonomousIssue = useRerunAutonomousIssue();
+	const handleApproveProjectSpecification = () => {
+		const specification = autonomousSnapshot?.specification;
+		if (
+			!specification?.is_proposal ||
+			!specification.change_request_id ||
+			!specification.digest ||
+			specification.status !== "awaiting_approval"
+		) return;
+		approveAutonomousSpecification.mutate({
+			projectId,
+			changeRequestId: specification.change_request_id,
+			specificationDigest: specification.digest,
+		}, {
+			onSuccess: () => toast.success(t(($) => $.specification_approval.approve_success)),
+			onError: () => toast.error(t(($) => $.specification_approval.approve_error)),
+		});
+	};
+	const handleRejectProjectSpecification = async (reason: string) => {
+		const specification = autonomousSnapshot?.specification;
+		if (
+			!specification?.is_proposal ||
+			!specification.change_request_id ||
+			!specification.digest ||
+			specification.status !== "awaiting_approval"
+		) return false;
+		try {
+			await rejectAutonomousSpecification.mutateAsync({
+				projectId,
+				changeRequestId: specification.change_request_id,
+				specificationDigest: specification.digest,
+				reason,
+			});
+			toast.success(t(($) => $.specification_approval.reject_success));
+			return true;
+		} catch {
+			toast.error(t(($) => $.specification_approval.reject_error));
+			return false;
+		}
+	};
+	const handleApproveScopingDraft = async () => {
+		const specification = autonomousSnapshot?.scoping?.specification;
+		if (!specification || autonomousSnapshot?.specification) return false;
+		try {
+			await approveAutonomousScoping.mutateAsync({ projectId, specification });
+			toast.success(t(($) => $.specification_approval.approve_success));
+			return true;
+		} catch {
+			toast.error(t(($) => $.specification_approval.approve_error));
+			return false;
+		}
+	};
 
 	const handleConfirmTeam = useCallback(
-		(assignments: AutonomousRoleRuntimeAssignment[]) => {
+		(assignments: AutonomousRoleRuntimeAssignment[], selectionDigest: string) => {
 			confirmTeam.mutate(
-				{ projectId, assignments },
+				{ projectId, assignments, selectionDigest },
 				{
 					onSuccess: () =>
 						toast.success(t(($) => $.cockpit.toast_team_confirmed)),
@@ -330,6 +456,17 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 		},
 		[confirmTeam, projectId, t],
 	);
+
+	const handleSaveTeamDraft = useCallback(async (plan: AutonomousTeamPlan) => {
+		try {
+			const result = await updateTeamDraft.mutateAsync({ projectId, plan });
+			toast.success(t(($) => $.team_composer.save_success));
+			return result.selection_digest;
+		} catch {
+			toast.error(t(($) => $.team_composer.save_error));
+			return null;
+		}
+	}, [projectId, t, updateTeamDraft]);
 
 	const handleOpenLeaderChat = useCallback(async () => {
 		let sessionId = leaderChat.data?.session?.id;
@@ -376,6 +513,45 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 
 	const isExecutionPaused = Boolean(autonomousSnapshot?.control.paused);
 	const isExecutionCancelled = Boolean(autonomousSnapshot?.control.cancelled_at);
+	const handleAdvanceScoping = useCallback(async (message: string): Promise<AutonomousProjectScopingState | null> => {
+		if (!isWorkspaceAdmin || !autonomousSnapshot?.enabled || !autonomousSnapshot.scoping || isExecutionCancelled) {
+			return null;
+		}
+		try {
+			if (autonomousSnapshot.plan?.status === "approved") {
+				const sessionId = leaderChat.data?.session.id;
+				if (!sessionId) return null;
+				setIsLeaderRevisionSending(true);
+				try {
+					const response = await api.sendChatMessage(sessionId, message);
+					setLeaderRevisionPendingTaskId(response.task_id);
+					void refetchLeaderMessages();
+					return {
+						...autonomousSnapshot.scoping,
+						status: "processing",
+						pending_task_id: response.task_id,
+						task_id: response.task_id,
+					};
+				} finally {
+					setIsLeaderRevisionSending(false);
+				}
+			}
+			const response = await advanceAutonomousScoping.mutateAsync({ projectId, message });
+			return {
+				status: response.status,
+				readiness_score: response.readiness_score,
+				missing_dimensions: response.missing_dimensions,
+				turn_count: response.turn_count,
+				questions: response.questions,
+				specification: response.specification,
+				pending_task_id: response.pending_task_id ?? null,
+				session_id: response.session_id,
+				task_id: response.task_id,
+			};
+		} catch {
+			return null;
+		}
+	}, [advanceAutonomousScoping, autonomousSnapshot, isExecutionCancelled, isWorkspaceAdmin, leaderChat.data?.session.id, projectId, refetchLeaderMessages]);
 	const isExecutionActive = Boolean(
 		autonomousSnapshot?.health.active_workflows &&
 			autonomousSnapshot.health.active_workflows > 0,
@@ -443,17 +619,45 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 		});
 	};
 
-	const handleApproveAutonomousPlan = () => {
+	const handleApproveAutonomousPlan = (digest?: string) => {
 		const plan = autonomousSnapshot?.plan;
-		if (!plan?.plan_digest || plan.status !== "awaiting_approval") return;
+		const planDigest = digest ?? plan?.plan_digest;
+		if (!planDigest || plan?.status !== "awaiting_approval") return;
 		approveAutonomousPlan.mutate(
-			{ projectId, planDigest: plan.plan_digest },
+			{ projectId, planDigest },
 			{
 				onSuccess: () => toast.success(t(($) => $.plan_approval.approve_success)),
 				onError: () => toast.error(t(($) => $.plan_approval.approve_error)),
 			},
 		);
 	};
+
+	const handleSavePlanDraft = useCallback(async (plan: AutonomousProjectPlanSnapshot) => {
+		try {
+			const result = await updatePlanDraft.mutateAsync({ projectId, plan });
+			toast.success(t(($) => $.plan_approval.save_success));
+			return { ...plan, plan_digest: result.plan_digest, revision: result.revision || plan.revision + 1 };
+		} catch {
+			toast.error(t(($) => $.plan_approval.save_error));
+			return null;
+		}
+	}, [projectId, t, updatePlanDraft]);
+
+	const handleDeliverableDecision = useCallback(async (
+	nodeId: string,
+	decision: "approve" | "reject",
+	digest: string,
+	rationale?: string,
+	) => {
+		try {
+			await decideDeliverable.mutateAsync({ projectId, nodeId, decision, evidenceDigest: digest, rationale });
+			toast.success(t(($) => decision === "approve" ? $.deliverable_review.approve_success : $.deliverable_review.reject_success));
+			return true;
+		} catch {
+			toast.error(t(($) => $.deliverable_review.decision_error));
+			return false;
+		}
+	}, [decideDeliverable, projectId, t]);
 
 	const handleRetryWorkflowAction = (actionId: string) => {
 		retryAutonomousAction.mutate(
@@ -1210,8 +1414,22 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 								},
 							]}
 							leaf={
-								<span className="truncate font-medium text-foreground">
-									{project.title}
+								<span className="flex min-w-0 items-center gap-2">
+									<span className="truncate font-medium text-foreground">
+										{project.title}
+									</span>
+									{autonomousSnapshot?.enabled && docSyncStatus?.sync ? (
+										<DocSyncStatusBadge
+											status={docSyncStatus.sync.status}
+											labels={{
+												synced: t(($) => $.doc_sync_inbox.status_synced),
+												syncing: t(($) => $.doc_sync_inbox.status_syncing),
+												conflict: t(($) => $.doc_sync_inbox.status_conflict),
+												failed: t(($) => $.doc_sync_inbox.status_failed),
+												unknown: t(($) => $.doc_sync_inbox.status_unknown),
+											}}
+										/>
+									) : null}
 								</span>
 							}
 							actions={
@@ -1572,6 +1790,14 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 								<ProjectCockpitView
 									project={project}
 									snapshot={autonomousSnapshot}
+									leaderMessages={leaderMessages.data}
+									leaderMessagesLoading={leaderMessages.isLoading}
+									leaderMessagesError={leaderMessages.isError}
+									onApproveScopingDraft={handleApproveScopingDraft}
+									isApprovingScopingDraft={approveAutonomousScoping.isPending}
+									onApproveSpecification={handleApproveProjectSpecification}
+									onRejectSpecification={handleRejectProjectSpecification}
+									isReviewingSpecification={approveAutonomousSpecification.isPending || rejectAutonomousSpecification.isPending}
 									onRefreshProjectScope={handleRefreshProjectScope}
 									canControl={isWorkspaceAdmin && !isExecutionCancelled}
 									onNavigateTab={handleContentViewChange}
@@ -1579,9 +1805,16 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 									onConfirmTeam={handleConfirmTeam}
 									onReplanTeam={handleReplanExecution}
 									isConfirmingTeam={confirmTeam.isPending}
+					onAdvanceScoping={handleAdvanceScoping}
+					isAdvancingScoping={advanceAutonomousScoping.isPending || isLeaderRevisionSending}
+									onSaveTeamDraft={handleSaveTeamDraft}
+									isSavingTeamDraft={updateTeamDraft.isPending}
+									onDeliverableDecision={handleDeliverableDecision}
+									isReviewingDeliverable={decideDeliverable.isPending}
 									onStartProjectPlanning={handleStartProjectPlanning}
 									isStartingProjectPlanning={startProjectPlanning.isPending}
 									onApprovePlan={handleApproveAutonomousPlan}
+									onSavePlanDraft={handleSavePlanDraft}
 									changeRequests={leaderChanges.data?.items}
 									onApproveChange={(id) =>
 										approveLeaderChange.mutate({ projectId, changeRequestId: id })
@@ -1599,7 +1832,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 									isApproving={approveLeaderChange.isPending}
 									isRejecting={rejectLeaderChange.isPending}
 									isRepairing={restartAutonomousWorkflow.isPending}
-									isApprovingPlan={approveAutonomousPlan.isPending}
+									isApprovingPlan={approveAutonomousPlan.isPending || updatePlanDraft.isPending}
 									isRetryingAction={retryAutonomousAction.isPending}
 									isRerunningIssue={rerunAutonomousIssue.isPending}
 								/>

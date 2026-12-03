@@ -12,6 +12,8 @@ func TestProjectLeaderChatContractRequiresSpecificationForScopeChanges(t *testin
 		"preserve unchanged requirement IDs",
 		"A proposal that only changes dependencies may omit proposed_specification",
 		"goal, summary, requirements",
+		"personas, scope_in",
+		"architecture_contract.target_platforms",
 		"definition_of_done, and acceptance_expectations",
 		"Before the first plan exists",
 		"return specification_proposal (not proposal)",

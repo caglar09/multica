@@ -44,6 +44,7 @@ type contextPlanState struct {
 	NodeAcceptanceCriteria string
 	RequiredRoleFamily     string
 	RequirementIDs         []string
+	AuthorityBoundary      []byte
 }
 
 func authoritativeSpecificationItems(goal string, raw []byte, planID string, requirementIDs []string) ([]ContextItem, error) {
@@ -139,7 +140,32 @@ func authoritativeSpecificationItems(goal string, raw []byte, planID string, req
 		return nil, fmt.Errorf("%w: specification has no goal or authored summary", ErrAuthoritativeContextTruncated)
 	}
 
+	fields, ok := specification.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("%w: specification contract is not an object", ErrAuthoritativeContextTruncated)
+	}
+	contract := make(map[string]any, 7)
+	if goal != "" {
+		contract["goal"] = goal
+	}
+	for _, key := range []string{"scope_in", "constraints", "non_goals", "requirements", "requirement_details", "architecture_contract"} {
+		if value, ok := fields[key]; ok {
+			contract[key] = value
+		}
+	}
+	contractJSON, err := json.Marshal(contract)
+	if err != nil {
+		return nil, fmt.Errorf("encode pinned project contract: %w", err)
+	}
+	pinned := "[IMMUTABLE PROJECT CONTRACT — DO NOT VIOLATE]\n" + string(contractJSON)
+	if EstimateContextTokens(pinned) > 1500 {
+		return nil, fmt.Errorf("%w: pinned project contract exceeds 1500 tokens", ErrAuthoritativeContextTruncated)
+	}
 	items := []ContextItem{{
+		Source: "project_specification", Ref: planID,
+		Type: "pinned_project_contract", Authority: string(AuthorityAuthoritativeSpec),
+		Text: pinned,
+	}, {
 		Source: "project_specification", Ref: planID,
 		Type: "authoritative_specification_summary", Authority: string(AuthorityAuthoritativeSpec),
 		Text: strings.Join(summaryParts, "\n"),
@@ -219,7 +245,16 @@ func appendSpecificationDetails(items *[]ContextItem, planID, path string, value
 
 func validateAuthoritativeContext(pkg ContextPackage) error {
 	seen := map[string]bool{}
+	pinned := false
 	for _, section := range pkg.Sections {
+		if section.Name == "pinned_contract" && pkg.SchemaVersion >= 3 {
+			seen[section.Name] = true
+			if section.Omitted > 0 || len(section.Items) != 1 || !strings.HasPrefix(section.Items[0].Text, "[IMMUTABLE PROJECT CONTRACT — DO NOT VIOLATE]") {
+				return fmt.Errorf("%w: pinned project contract is missing or truncated", ErrAuthoritativeContextTruncated)
+			}
+			pinned = true
+			continue
+		}
 		if section.Name != "specification" && section.Name != "policy" {
 			continue
 		}
@@ -235,6 +270,9 @@ func validateAuthoritativeContext(pkg ContextPackage) error {
 		if !seen[name] {
 			return fmt.Errorf("%w: required %s section is missing", ErrAuthoritativeContextTruncated, name)
 		}
+	}
+	if pkg.SchemaVersion >= 3 && (!seen["pinned_contract"] || !pinned) {
+		return fmt.Errorf("%w: required pinned project contract section is missing", ErrAuthoritativeContextTruncated)
 	}
 	return nil
 }
@@ -299,6 +337,24 @@ func CompileWorkflowContext(
 	if err != nil {
 		return ContextPackage{}, err
 	}
+	if err := appendPinnedAcceptanceCriteria(specificationItems, []byte(plan.NodeAcceptanceCriteria)); err != nil {
+		return ContextPackage{}, err
+	}
+	if err := appendPinnedAuthorityBoundary(specificationItems, plan.AuthorityBoundary); err != nil {
+		return ContextPackage{}, err
+	}
+	pinnedItems := make([]ContextItem, 0, 1)
+	authoritativeItems := make([]ContextItem, 0, len(specificationItems)-1)
+	for _, item := range specificationItems {
+		if item.Type == "pinned_project_contract" {
+			pinnedItems = append(pinnedItems, item)
+		} else {
+			authoritativeItems = append(authoritativeItems, item)
+		}
+	}
+	if len(pinnedItems) != 1 {
+		return ContextPackage{}, fmt.Errorf("%w: expected one pinned project contract, got %d", ErrAuthoritativeContextTruncated, len(pinnedItems))
+	}
 	policy := strings.TrimSpace(string(plan.Policy))
 	if policy == "" || policy == "null" {
 		return ContextPackage{}, fmt.Errorf("%w: policy section is empty", ErrAuthoritativeContextTruncated)
@@ -322,6 +378,7 @@ func CompileWorkflowContext(
 	}
 
 	items := map[string][]ContextItem{
+		"pinned_contract":       pinnedItems,
 		"specification":         {},
 		"policy":                {},
 		"brain":                 {},
@@ -330,7 +387,12 @@ func CompileWorkflowContext(
 		"unresolved_findings":   {},
 		"repository_facts":      {},
 	}
-	items["specification"] = append(items["specification"], specificationItems...)
+	checkpoints, err := completedEpicMemoryCheckpoints(ctx, tx, issue.WorkspaceID, issue.ProjectID)
+	if err != nil {
+		return ContextPackage{}, fmt.Errorf("load completed Epic memory checkpoints: %w", err)
+	}
+	items["brain"] = append(items["brain"], checkpoints...)
+	items["specification"] = append(items["specification"], authoritativeItems...)
 	items["policy"] = append(items["policy"], ContextItem{
 		Source: "project_policy", Ref: util.UUIDToString(plan.PlanID), Type: "policy",
 		Authority: string(AuthoritySystemDerived), Text: policy,
@@ -425,6 +487,69 @@ func CompileWorkflowContext(
 	return pkg, nil
 }
 
+func appendPinnedAcceptanceCriteria(items []ContextItem, raw []byte) error {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var criteria []string
+	if err := json.Unmarshal(raw, &criteria); err != nil {
+		return fmt.Errorf("decode pinned task acceptance criteria: %w", err)
+	}
+	if len(criteria) == 0 {
+		return nil
+	}
+	for i := range items {
+		if items[i].Type != "pinned_project_contract" {
+			continue
+		}
+		items[i].Text += "\nTask acceptance criteria: " + strings.Join(criteria, " | ")
+		if EstimateContextTokens(items[i].Text) > 1500 {
+			return fmt.Errorf("%w: pinned project contract and task acceptance criteria exceed 1500 tokens", ErrAuthoritativeContextTruncated)
+		}
+		return nil
+	}
+	return fmt.Errorf("%w: pinned project contract is missing", ErrAuthoritativeContextTruncated)
+}
+
+func appendPinnedAuthorityBoundary(items []ContextItem, raw []byte) error {
+	var boundary struct {
+		AllowedWriteGlobs *[]string `json:"allowed_write_globs"`
+		ForbiddenGlobs    []string  `json:"forbidden_globs"`
+		CanMutateRepo     *bool     `json:"can_mutate_repo"`
+	}
+	if err := json.Unmarshal(raw, &boundary); err != nil {
+		return fmt.Errorf("decode pinned agent authority boundary: %w", err)
+	}
+	if boundary.CanMutateRepo == nil {
+		return fmt.Errorf("%w: agent authority boundary is missing can_mutate_repo", ErrAuthoritativeContextTruncated)
+	}
+	if boundary.AllowedWriteGlobs == nil {
+		if *boundary.CanMutateRepo {
+			return fmt.Errorf("%w: mutable agent authority boundary has no allowed write globs", ErrAuthoritativeContextTruncated)
+		}
+		readOnlyGlobs := []string{}
+		boundary.AllowedWriteGlobs = &readOnlyGlobs
+	}
+	if *boundary.CanMutateRepo && len(*boundary.AllowedWriteGlobs) == 0 {
+		return fmt.Errorf("%w: agent authority boundary has no allowed write globs", ErrAuthoritativeContextTruncated)
+	}
+	encoded, err := json.Marshal(boundary)
+	if err != nil {
+		return fmt.Errorf("encode pinned agent authority boundary: %w", err)
+	}
+	for i := range items {
+		if items[i].Type != "pinned_project_contract" {
+			continue
+		}
+		items[i].Text += "\nAgent authority boundary: " + string(encoded)
+		if EstimateContextTokens(items[i].Text) > 1500 {
+			return fmt.Errorf("%w: pinned project contract and agent authority boundary exceed 1500 tokens", ErrAuthoritativeContextTruncated)
+		}
+		return nil
+	}
+	return fmt.Errorf("%w: pinned project contract is missing", ErrAuthoritativeContextTruncated)
+}
+
 func BindWorkflowContextTask(ctx context.Context, tx pgx.Tx, workflowActionID, taskID pgtype.UUID) error {
 	if tx == nil || !workflowActionID.Valid || !taskID.Valid {
 		return nil
@@ -488,6 +613,20 @@ func loadContextPlanState(ctx context.Context, tx pgx.Tx, issue db.Issue) (conte
 	if requiredFamily.Valid {
 		out.RequiredRoleFamily = strings.TrimSpace(requiredFamily.String)
 	}
+	if !issue.AssigneeType.Valid || issue.AssigneeType.String != "agent" || !issue.AssigneeID.Valid {
+		return contextPlanState{}, fmt.Errorf("%w: project workflow assignee is not an agent", ErrAuthoritativeContextTruncated)
+	}
+	if err := tx.QueryRow(ctx, `
+		SELECT m.authority_boundary
+		FROM autonomous_project_team t
+		JOIN autonomous_project_team_member m ON m.team_id=t.id
+		WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.status='active'
+		  AND m.agent_id=$3 AND m.active=TRUE
+		ORDER BY t.updated_at DESC, t.id
+		LIMIT 1
+	`, issue.WorkspaceID, issue.ProjectID, issue.AssigneeID).Scan(&out.AuthorityBoundary); err != nil {
+		return contextPlanState{}, fmt.Errorf("%w: load agent authority boundary: %v", ErrAuthoritativeContextTruncated, err)
+	}
 	return out, nil
 }
 
@@ -529,6 +668,44 @@ func currentContextRepositoryRevision(ctx context.Context, tx pgx.Tx, workspaceI
 		),'')
 	`, workspaceID, projectID).Scan(&revision)
 	return strings.TrimSpace(revision), err
+}
+
+func completedEpicMemoryCheckpoints(
+	ctx context.Context,
+	tx pgx.Tx,
+	workspaceID, projectID pgtype.UUID,
+) ([]ContextItem, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT id,source_id,subject,left(content::text,6000),authority
+		FROM autonomous_project_brain_entry
+		WHERE workspace_id=$1 AND project_id=$2
+		  AND entry_type='memory_checkpoint' AND source_type='epic_memory_checkpoint'
+		  AND status='active' AND superseded_by IS NULL AND governance_state='current'
+		  AND (expires_at IS NULL OR expires_at>now())
+		ORDER BY brain_revision DESC,created_at DESC,id DESC
+		LIMIT 3
+	`, workspaceID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]ContextItem, 0, 3)
+	for rows.Next() {
+		var id pgtype.UUID
+		var sourceID, subject, content, authority string
+		if err := rows.Scan(&id, &sourceID, &subject, &content, &authority); err != nil {
+			return nil, err
+		}
+		text := strings.TrimSpace(subject + "\n" + content)
+		if text == "" {
+			continue
+		}
+		items = append(items, ContextItem{
+			Source: "epic_memory_checkpoint", Ref: sourceID,
+			Type: "memory_checkpoint", Authority: authority, Text: text,
+		})
+	}
+	return items, rows.Err()
 }
 
 func refreshContextMemoryFreshness(ctx context.Context, tx pgx.Tx, workspaceID, projectID pgtype.UUID, repositoryRevision string) error {

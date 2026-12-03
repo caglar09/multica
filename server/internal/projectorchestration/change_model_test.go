@@ -56,7 +56,7 @@ func changeTestPlan(nodes ...NodeSpec) Plan {
 		}
 	}
 	implementation := NodeSpec{Key: "change_test_implementation", Kind: NodeImplementation, Title: "Implement change test requirement", RequirementIDs: []string{"REQ-CHANGE-1"}, AcceptanceCriteria: []string{"The requirement is implemented"}, Risk: RiskLow, MaxAttempts: 3}
-	verification := NodeSpec{Key: "change_test_review", Kind: NodeReview, Title: "Review change test requirement", RequirementIDs: []string{"REQ-CHANGE-1"}, AcceptanceCriteria: []string{"The requirement is independently verified"}, Risk: RiskLow, MaxAttempts: 3}
+	verification := NodeSpec{Key: "change_test_review", Kind: NodeReview, Title: "Review change test requirement", RequirementIDs: []string{"REQ-CHANGE-1"}, AcceptanceCriteria: []string{"The requirement is implemented"}, Risk: RiskLow, MaxAttempts: 3}
 	if epicKey != "" {
 		implementation.ParentEpicKey = epicKey
 		verification.ParentEpicKey = epicKey

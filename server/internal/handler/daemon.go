@@ -3234,6 +3234,17 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				message: "failed to resolve autonomous project branch",
 			}
 		}
+		if resp.ProjectDevelopmentBranch != "" {
+			resp.ProjectWriteBoundary, err = h.claimProjectWriteBoundary(r.Context(), issue, task.AgentID)
+			if err != nil {
+				slog.Error("issue claim: load autonomous project write boundary failed; preserving task for redelivery",
+					"task_id", uuidToString(task.ID), "issue_id", uuidToString(issue.ID), "error", err)
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, &claimBuildFailure{
+					outcome: "error_project_write_boundary", status: http.StatusInternalServerError,
+					message: "failed to load autonomous project write boundary",
+				}
+			}
+		}
 		// Project workflow (MUL-7420): best-effort, like the status catalog
 		// below — a failure degrades to the workspace-wide status rules.
 		resp.ProjectWorkflow = h.claimProjectWorkflow(r.Context(), issue, task)
@@ -5674,6 +5685,16 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, works
 		slog.Warn("fail task failed", "task_id", taskID, "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to fail task")
 		return
+	}
+	if h.ProjectLeaderFailure != nil {
+		if err := h.ProjectLeaderFailure(r.Context(), task.ID); err != nil {
+			// The task row is already terminal. Return a transient error so the
+			// daemon retries this idempotent callback and the scoping lock can be
+			// released without discarding the saved draft.
+			slog.Warn("project leader scoping failure cleanup failed", "task_id", taskID, "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to recover project leader scoping task")
+			return
+		}
 	}
 	if !transitioned {
 		writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))

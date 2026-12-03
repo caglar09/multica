@@ -60,7 +60,7 @@ func ConfigFromEnv() Config {
 		ProjectPolicy:   projectorchestration.DefaultPolicy(),
 		AdapterConfig: projectorchestration.WebhookAdapterConfig{
 			RepositoryURL:  strings.TrimSpace(os.Getenv("MULTICA_AUTONOMOUS_REPOSITORY_ANALYZER_WEBHOOK_URL")),
-			QualityURL:     strings.TrimSpace(os.Getenv("MULTICA_AUTONOMOUS_QUALITY_GATE_WEBHOOK_URL")),
+			QualityURL:     qualityGateWebhookURLFromEnv(),
 			ConflictURL:    strings.TrimSpace(os.Getenv("MULTICA_AUTONOMOUS_CONFLICT_RESOLVER_WEBHOOK_URL")),
 			GoalDriftURL:   strings.TrimSpace(os.Getenv("MULTICA_AUTONOMOUS_GOAL_DRIFT_WEBHOOK_URL")),
 			DeploymentURL:  strings.TrimSpace(os.Getenv("MULTICA_AUTONOMOUS_DEPLOYMENT_WEBHOOK_URL")),
@@ -126,6 +126,22 @@ func ConfigFromEnv() Config {
 		}
 	}
 	return cfg
+}
+
+func qualityGateWebhookURLFromEnv() string {
+	if configured := strings.TrimSpace(os.Getenv("MULTICA_AUTONOMOUS_QUALITY_GATE_WEBHOOK_URL")); configured != "" {
+		if configured == "http://quality-gate:8090/quality-gate" && os.Getenv("MULTICA_QUALITY_GATE_ENABLED") != "true" {
+			return ""
+		}
+		return configured
+	}
+	if os.Getenv("MULTICA_QUALITY_GATE_ENABLED") != "true" ||
+		strings.TrimSpace(os.Getenv("MULTICA_QUALITY_GATE_REPOSITORY_ROOT")) == "" ||
+		strings.TrimSpace(os.Getenv("MULTICA_QUALITY_GATE_SCRATCH_ROOT")) == "" ||
+		strings.TrimSpace(os.Getenv("MULTICA_AUTONOMOUS_WEBHOOK_BEARER_TOKEN")) == "" {
+		return ""
+	}
+	return "http://quality-gate:8090/quality-gate"
 }
 
 type Runtime struct {
@@ -277,6 +293,13 @@ func (r *Runtime) ProcessProjectLeaderCompletion(ctx context.Context, taskID pgt
 	return r.projectLeader.ProcessCompletion(ctx, taskID, result)
 }
 
+func (r *Runtime) ProcessProjectLeaderFailure(ctx context.Context, taskID pgtype.UUID) error {
+	if r == nil || r.projectLeader == nil {
+		return nil
+	}
+	return r.projectLeader.ProcessFailure(ctx, taskID)
+}
+
 func (r *Runtime) ApproveProjectLeaderChange(ctx context.Context, workspaceID, projectID, changeID, actorID pgtype.UUID, idempotencyKey string) error {
 	if r == nil || r.projectLeader == nil {
 		return errors.New("project leader runtime is not configured")
@@ -311,7 +334,7 @@ func definition() workflow.Definition {
 						Params: map[string]string{
 							"selector":     "reviewer",
 							"when_state":   issuestatus.InReview,
-							"instructions": "Independently review the structured implementation handoff, diff/artifacts, tests, acceptance criteria, and project standards. NEVER change issue status, post issue comments, or trigger another agent; the workflow consumes only your final response. For autonomous project issues, read the authoritative canonical project review context in the issue and attest to every requirement using its exact ID. Your FINAL response must be exactly one JSON object: {\"verdict\":\"approved|changes_requested\",\"summary\":\"...\",\"goal_alignment_score\":0,\"goal_alignment_rationale\":\"...\",\"requirement_attestations\":[\"exact requirement ID\"],\"findings\":[{\"id\":\"F-001\",\"severity\":\"low|medium|high|critical\",\"category\":\"lower_snake_case\",\"description\":\"...\",\"evidence\":\"...\",\"blocking\":true}]}. goal_alignment_score must be 0-100; approved requires at least 80 and all canonical requirements attested. changes_requested requires at least one blocking finding; approved may contain only non-blocking findings. Keep string values concise plain text; use short prose evidence references, not source snippets or raw command output. Ensure quotes and backslashes are escaped as valid JSON. No markdown fence or surrounding prose.",
+							"instructions": "Independently review the structured implementation handoff, diff/artifacts, tests, every acceptance criterion, and project standards. NEVER change issue status, post issue comments, or trigger another agent; the workflow consumes only your final response. For autonomous project issues, read the authoritative canonical project review context in the issue and attest to every requirement using its exact ID. Your FINAL response must be exactly one JSON object: {\"verdict\":\"approved|changes_requested\",\"summary\":\"...\",\"goal_alignment_score\":0,\"goal_alignment_rationale\":\"...\",\"requirement_attestations\":[\"exact requirement ID\"],\"acceptance_criteria_checklist\":[{\"criterion\":\"exact canonical acceptance criterion\",\"passed\":true,\"proof_ref\":\"short evidence reference\"}],\"findings\":[{\"id\":\"F-001\",\"severity\":\"low|medium|high|critical\",\"category\":\"lower_snake_case\",\"description\":\"...\",\"evidence\":\"...\",\"blocking\":true}]}. Include one checklist item for every canonical acceptance criterion, use the exact criterion text, and mark passed only when inspected evidence supports it. goal_alignment_score must be 0-100; approved requires at least 80 and all canonical requirements attested. changes_requested requires at least one blocking finding; approved may contain only non-blocking findings. Keep string values concise plain text; use short prose evidence references, not source snippets or raw command output. Ensure quotes and backslashes are escaped as valid JSON. No markdown fence or surrounding prose.",
 						},
 					},
 				},
@@ -1411,6 +1434,19 @@ func (r *Runtime) RestartProjectWorkflow(
 			)
 		}
 	}
+	if r.projectStore != nil {
+		resumed, err := r.projectStore.ResumeCancelledReviewNodes(ctx, workspaceID, projectID)
+		if err != nil {
+			return fmt.Errorf("requeue stalled project review tasks: %w", err)
+		}
+		if resumed > 0 {
+			slog.Info("requeued cancelled autonomous project review tasks",
+				"workspace_id", util.UUIDToString(workspaceID),
+				"project_id", util.UUIDToString(projectID),
+				"count", resumed,
+			)
+		}
+	}
 
 	// Also recover an issue that reached In Progress while the process was down
 	// before the workflow run itself could be created.
@@ -1425,6 +1461,16 @@ func (r *Runtime) RestartProjectWorkflow(
 			WHERE wr.issue_id = i.id
 			  AND wr.workspace_id = i.workspace_id
 			  AND wr.workflow_name = $3
+		  )
+		  AND NOT EXISTS (
+			SELECT 1
+			FROM autonomous_project_plan_node n
+			JOIN autonomous_project_plan p ON p.id = n.plan_id
+			WHERE n.workspace_id = i.workspace_id
+			  AND n.project_id = i.project_id
+			  AND n.materialized_issue_id = i.id
+			  AND p.status IN ('active', 'blocked')
+			  AND n.kind NOT IN ('implementation', 'migration', 'integration')
 		  )
 		ORDER BY i.updated_at DESC
 		LIMIT 200

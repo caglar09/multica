@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/projectorchestration"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/internal/workflow"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -57,26 +58,28 @@ type handoffSource struct {
 }
 
 type implementationHandoffOutput struct {
-	Summary             string            `json:"summary"`
-	Decisions           []string          `json:"decisions"`
-	ArchitectureChoices []string          `json:"architecture_choices,omitempty"`
-	Artifacts           []handoffArtifact `json:"artifacts"`
-	ChangedFiles        []string          `json:"changed_files"`
-	CommitSHA           string            `json:"commit_sha"`
-	Diff                string            `json:"diff"`
-	Tests               []handoffTest     `json:"tests"`
-	Findings            []handoffFinding  `json:"findings"`
-	Risks               []string          `json:"risks"`
-	Blockers            []string          `json:"blockers"`
+	Summary             string                                      `json:"summary"`
+	Decisions           []string                                    `json:"decisions"`
+	ArchitectureChoices []string                                    `json:"architecture_choices,omitempty"`
+	Artifacts           []handoffArtifact                           `json:"artifacts"`
+	ChangedFiles        []string                                    `json:"changed_files"`
+	CommitSHA           string                                      `json:"commit_sha"`
+	Diff                string                                      `json:"diff"`
+	Tests               []handoffTest                               `json:"tests"`
+	Findings            []handoffFinding                            `json:"findings"`
+	Risks               []string                                    `json:"risks"`
+	Blockers            []string                                    `json:"blockers"`
+	GuardrailCheck      *projectorchestration.GuardrailVerification `json:"guardrail_check,omitempty"`
 }
 
 type reviewVerdictOutput struct {
-	Verdict                 string           `json:"verdict"`
-	Summary                 string           `json:"summary"`
-	GoalAlignmentScore      *int             `json:"goal_alignment_score,omitempty"`
-	GoalAlignmentRationale  string           `json:"goal_alignment_rationale,omitempty"`
-	RequirementAttestations []string         `json:"requirement_attestations,omitempty"`
-	Findings                []handoffFinding `json:"findings"`
+	Verdict                 string                                `json:"verdict"`
+	Summary                 string                                `json:"summary"`
+	GoalAlignmentScore      *int                                  `json:"goal_alignment_score,omitempty"`
+	GoalAlignmentRationale  string                                `json:"goal_alignment_rationale,omitempty"`
+	RequirementAttestations []string                              `json:"requirement_attestations,omitempty"`
+	CriteriaChecklist       []projectorchestration.CriterionCheck `json:"acceptance_criteria_checklist,omitempty"`
+	Findings                []handoffFinding                      `json:"findings"`
 }
 
 type durableHandoffEnvelope struct {
@@ -247,6 +250,11 @@ func parseReviewVerdict(raw json.RawMessage) (reviewVerdictOutput, error) {
 		}
 		out.Verdict = "changes_requested"
 		out.Findings = append(out.Findings, goalAlignmentRejectionFinding(out))
+	}
+	for _, criterion := range out.CriteriaChecklist {
+		if strings.TrimSpace(criterion.Criterion) == "" {
+			return reviewVerdictOutput{}, errors.New("review checklist criterion is required")
+		}
 	}
 	return out, nil
 }

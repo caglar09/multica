@@ -23,7 +23,7 @@ import {
   ListChecks,
 } from "lucide-react";
 import { toast } from "sonner";
-import { clientErrorMessage, errorCode } from "@multica/core/api";
+import { api, clientErrorMessage, errorCode } from "@multica/core/api";
 
 import type {
   AutonomousActivityItem,
@@ -37,6 +37,7 @@ import type {
 } from "@multica/core/types";
 import {
   autonomousProjectOptions,
+  autonomousProjectDocSyncInboxOptions,
   useConfirmAutonomousTeam,
   usePauseAutonomousProject,
   useReplanAutonomousProject,
@@ -47,6 +48,12 @@ import {
   useUpdateAutonomousBrain,
   useApproveAutonomousProjectPlan,
   useApproveAutonomousProjectSpecification,
+  useUpdateAutonomousPlanDraft,
+  useDecideAutonomousDeliverable,
+  useReviewAutonomousProjectDocSyncInbox,
+  useUpdateAutonomousTeamDraft,
+  useAdvanceAutonomousScoping,
+  useApproveAutonomousProjectScoping,
   useRejectAutonomousProjectSpecification,
   useResolveAutonomousEscalation,
   projectLeaderChatOptions,
@@ -54,6 +61,7 @@ import {
   useApproveProjectLeaderChange,
   useRejectProjectLeaderChange,
 } from "@multica/core/projects";
+import { chatMessagesOptions } from "@multica/core/chat/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { runtimeModelsOptions } from "@multica/core/runtimes";
 import { useWorkspacePaths } from "@multica/core/paths";
@@ -80,6 +88,11 @@ import { useT } from "../../i18n";
 import { ProjectManagerHub } from "./project-manager-hub";
 import { AutonomousPlanApprovalCard } from "./autonomous-plan-approval-card";
 import { AutonomousSpecificationApprovalCard } from "./autonomous-specification-approval-card";
+import { AutonomousDeliverableReviewCard } from "./autonomous-deliverable-review-card";
+import { AutonomousTeamComposerCard } from "./autonomous-team-composer-card";
+import { AutonomousScopingWizard } from "./autonomous-scoping-wizard";
+import { AutonomousDocSyncInboxCard } from "./autonomous-doc-sync-inbox-card";
+import { isTeamRuntimeOnline, resolveInitialTeamRuntimeId } from "./autonomous-team-config";
 import { QualityGateEvidenceCard } from "./quality-gate-evidence-card";
 import { RequirementCoverageTab } from "./requirement-coverage-tab";
 
@@ -275,7 +288,7 @@ function TeamDraftConfigurator({
   snapshot: AutonomousProjectSnapshot;
   canControl: boolean;
   isPending: boolean;
-  onConfirm: (assignments: AutonomousRoleRuntimeAssignment[]) => void;
+  onConfirm: (assignments: AutonomousRoleRuntimeAssignment[], selectionDigest: string) => void;
   onCreateSkill: () => void;
 }) {
   const draft = snapshot.draft;
@@ -297,10 +310,7 @@ function TeamDraftConfigurator({
       setAssignments({});
       return;
     }
-    const fallbackRuntime =
-      draft.default_runtime_id ??
-      snapshot.runtimes.find((runtime) => runtime.status === "online")?.id ??
-      "";
+    const fallbackRuntime = resolveInitialTeamRuntimeId(draft.default_runtime_id, snapshot.runtimes);
     const next: Record<
       string,
       {
@@ -332,7 +342,8 @@ function TeamDraftConfigurator({
   const provisioning = draft.status === "provisioning";
   const allConfigured =
     roles.length > 0 &&
-    roles.every((role) => Boolean(assignments[role.role]?.runtime_id));
+    Boolean(draft?.selection_digest) &&
+    roles.every((role) => isTeamRuntimeOnline(assignments[role.role]?.runtime_id ?? "", snapshot.runtimes));
 
   const setRuntime = (role: string, runtimeId: string) => {
     setAssignments((current) => ({
@@ -416,6 +427,7 @@ function TeamDraftConfigurator({
 
   const submit = () => {
     if (!allConfigured || provisioning || isPending) return;
+    if (!draft?.selection_digest) return;
     onConfirm(
       roles.map((role) => ({
         role: role.role,
@@ -427,6 +439,7 @@ function TeamDraftConfigurator({
             ? assignments[role.role]?.skill_ids ?? []
             : [],
       })),
+      draft.selection_digest,
     );
   };
 
@@ -1505,6 +1518,10 @@ export function AutonomousControlCenter({
   const { data, isLoading, isError, refetch, isFetching } = useQuery(
     autonomousProjectOptions(wsId, projectId),
   );
+  const docSyncInbox = useQuery({
+    ...autonomousProjectDocSyncInboxOptions(wsId, projectId),
+    enabled: Boolean(data),
+  });
   const pause = usePauseAutonomousProject();
   const resume = useResumeAutonomousProject();
   const replan = useReplanAutonomousProject();
@@ -1514,6 +1531,12 @@ export function AutonomousControlCenter({
   const rerunIssue = useRerunAutonomousIssue();
   const resolveEscalation = useResolveAutonomousEscalation();
   const approvePlan = useApproveAutonomousProjectPlan();
+  const updatePlanDraft = useUpdateAutonomousPlanDraft();
+  const decideDeliverable = useDecideAutonomousDeliverable();
+  const updateTeamDraft = useUpdateAutonomousTeamDraft();
+  const advanceScoping = useAdvanceAutonomousScoping();
+  const approveScopingDraft = useApproveAutonomousProjectScoping();
+  const reviewDocSyncInbox = useReviewAutonomousProjectDocSyncInbox();
   const approveSpecification = useApproveAutonomousProjectSpecification();
   const rejectSpecification = useRejectAutonomousProjectSpecification();
   const updateBrain = useUpdateAutonomousBrain();
@@ -1527,6 +1550,26 @@ export function AutonomousControlCenter({
   });
   const approveLeaderChange = useApproveProjectLeaderChange();
   const rejectLeaderChange = useRejectProjectLeaderChange();
+  const [leaderRevisionPendingTaskId, setLeaderRevisionPendingTaskId] = useState<string | null>(null);
+  const [isLeaderRevisionSending, setIsLeaderRevisionSending] = useState(false);
+  const leaderMessages = useQuery({
+    ...chatMessagesOptions(leaderChat.data?.session.id ?? ""),
+    enabled: Boolean(data?.scoping && leaderChat.data?.session.id),
+    refetchInterval:
+      advanceScoping.isPending ||
+      isLeaderRevisionSending ||
+      Boolean(leaderRevisionPendingTaskId) ||
+      data?.scoping?.status === "processing" ||
+      Boolean(data?.scoping?.pending_task_id)
+        ? 1500
+        : false,
+  });
+  useEffect(() => {
+    if (
+      leaderRevisionPendingTaskId &&
+      leaderMessages.data?.some((message) => message.role === "assistant" && message.task_id === leaderRevisionPendingTaskId)
+    ) setLeaderRevisionPendingTaskId(null);
+  }, [leaderMessages.data, leaderRevisionPendingTaskId]);
   const [createSkillOpen, setCreateSkillOpen] = useState(false);
 
   const replanPending = data ? isReplanPending(data) : false;
@@ -1632,11 +1675,12 @@ export function AutonomousControlCenter({
     });
   };
 
-  const handleApprovePlan = () => {
+  const handleApprovePlan = (digest?: string) => {
     const plan = data.plan;
-    if (!plan?.plan_digest || plan.status !== "awaiting_approval") return;
+    const planDigest = digest ?? plan?.plan_digest;
+    if (!planDigest || plan?.status !== "awaiting_approval") return;
     approvePlan.mutate(
-      { projectId, planDigest: plan.plan_digest },
+      { projectId, planDigest },
       {
         onSuccess: () =>
           toast.success(t(($) => $.plan_approval.approve_success)),
@@ -1644,6 +1688,47 @@ export function AutonomousControlCenter({
           toast.error(t(($) => $.plan_approval.approve_error)),
       },
     );
+  };
+
+  const handleSavePlanDraft = async (
+    plan: NonNullable<AutonomousProjectSnapshot["plan"]>,
+  ) => {
+    try {
+      const result = await updatePlanDraft.mutateAsync({ projectId, plan });
+      toast.success(t(($) => $.plan_approval.save_success));
+      return { ...plan, plan_digest: result.plan_digest, revision: result.revision || plan.revision + 1 };
+    } catch {
+      toast.error(t(($) => $.plan_approval.save_error));
+      return null;
+    }
+  };
+
+
+  const handleDeliverableDecision = async (
+    nodeId: string,
+    decision: "approve" | "reject",
+    digest: string,
+    rationale?: string,
+  ) => {
+    try {
+      await decideDeliverable.mutateAsync({ projectId, nodeId, decision, evidenceDigest: digest, rationale });
+      toast.success(decision === "approve" ? t(($) => $.deliverable_review.approve_success) : t(($) => $.deliverable_review.reject_success));
+      return true;
+    } catch {
+      toast.error(t(($) => $.deliverable_review.decision_error));
+      return false;
+    }
+  };
+
+  const handleSaveTeamDraft = async (plan: NonNullable<AutonomousProjectSnapshot["draft"]>["plan"]) => {
+    try {
+      const result = await updateTeamDraft.mutateAsync({ projectId, plan });
+      toast.success(t(($) => $.team_composer.save_success));
+      return result.selection_digest;
+    } catch {
+      toast.error(t(($) => $.team_composer.save_error));
+      return null;
+    }
   };
 
   const handleApproveSpecification = () => {
@@ -1665,6 +1750,46 @@ export function AutonomousControlCenter({
         onError: () => toast.error(t(($) => $.specification_approval.approve_error)),
       },
     );
+  };
+
+  const handleScopingTurn = async (message: string) => {
+    try {
+      if (!data?.scoping) return null;
+      if (data.plan?.status === "approved") {
+        const sessionId = leaderChat.data?.session.id;
+        if (!sessionId) return null;
+        setIsLeaderRevisionSending(true);
+        try {
+          const response = await api.sendChatMessage(sessionId, message);
+          setLeaderRevisionPendingTaskId(response.task_id);
+          void leaderMessages.refetch();
+          return {
+            ...data.scoping,
+            status: "processing" as const,
+            pending_task_id: response.task_id,
+            task_id: response.task_id,
+          };
+        } finally {
+          setIsLeaderRevisionSending(false);
+        }
+      }
+      return await advanceScoping.mutateAsync({ projectId, message });
+    } catch {
+      return null;
+    }
+  };
+
+  const handleApproveScopingDraft = async () => {
+    const specification = data?.scoping?.specification;
+    if (!specification || data?.specification) return false;
+    try {
+      await approveScopingDraft.mutateAsync({ projectId, specification });
+      toast.success(t(($) => $.specification_approval.approve_success));
+      return true;
+    } catch {
+      toast.error(t(($) => $.specification_approval.approve_error));
+      return false;
+    }
   };
 
   const handleRejectSpecification = async (reason: string): Promise<boolean> => {
@@ -1734,9 +1859,10 @@ export function AutonomousControlCenter({
 
   const handleConfirmTeam = (
     assignments: AutonomousRoleRuntimeAssignment[],
+    selectionDigest: string,
   ) => {
     confirmTeam.mutate(
-      { projectId, assignments },
+      { projectId, assignments, selectionDigest },
       {
         onSuccess: () =>
           toast.success("Team configuration accepted; agents are being created"),
@@ -1821,6 +1947,31 @@ export function AutonomousControlCenter({
         </div>
 
         {data.draft ? (
+          <>
+          <AutonomousTeamComposerCard
+            draft={data.draft}
+            canControl={canControl}
+            isPending={updateTeamDraft.isPending}
+            onSave={handleSaveTeamDraft}
+            labels={{
+              title: t(($) => $.team_composer.title),
+              edit: t(($) => $.team_composer.edit),
+              cancel: t(($) => $.team_composer.cancel),
+              addRole: t(($) => $.team_composer.add_role),
+              removeRole: t(($) => $.team_composer.remove_role),
+              role: t(($) => $.team_composer.role),
+              displayName: t(($) => $.team_composer.display_name),
+              family: t(($) => $.team_composer.family),
+              allowedGlobs: t(($) => $.team_composer.allowed_globs),
+              forbiddenGlobs: t(($) => $.team_composer.forbidden_globs),
+              canExecuteShell: t(($) => $.team_composer.can_execute_shell),
+              canMutateRepo: t(($) => $.team_composer.can_mutate_repo),
+              canApproveQa: t(($) => $.team_composer.can_approve_qa),
+              save: t(($) => $.team_composer.save),
+              digest: t(($) => $.team_composer.digest),
+              saveError: t(($) => $.team_composer.save_error),
+            }}
+          />
           <TeamDraftConfigurator
             snapshot={data}
             canControl={canControl}
@@ -1828,6 +1979,7 @@ export function AutonomousControlCenter({
             onConfirm={handleConfirmTeam}
             onCreateSkill={() => setCreateSkillOpen(true)}
           />
+          </>
         ) : null}
 
         {data.control.last_error ? (
@@ -2226,6 +2378,115 @@ export function AutonomousControlCenter({
           </TabsContent>
 
           <TabsContent value="plan" className="space-y-4">
+            <section
+              aria-labelledby="project-lifecycle-title"
+              className="space-y-4 rounded-xl border border-primary/15 bg-muted/10 p-3 md:p-4"
+            >
+              <h2 id="project-lifecycle-title" className="text-sm font-semibold text-foreground">
+                {t(($) => $.autonomous_scoping.lifecycle_title)}
+              </h2>
+            {data.scoping ? (
+              <AutonomousScopingWizard
+                state={data.scoping}
+                canControl={canControl}
+                isPending={advanceScoping.isPending || isLeaderRevisionSending}
+                messages={leaderMessages.data}
+                messagesLoading={leaderMessages.isLoading}
+                messagesError={leaderMessages.isError}
+                specification={data.scoping.specification ?? data.specification?.specification}
+                allowFollowUp={data.scoping.status === "approved" || data.specification?.status === "rejected" || data.plan?.status === "approved" || (data.specification?.status === "approved" && !data.plan)}
+                isProposalRejected={data.specification?.status === "rejected"}
+                approvedSpecification={data.specification?.status === "approved" ? data.specification.specification : null}
+                canApproveDraft={Boolean(data.scoping.specification && !data.specification && data.scoping.status !== "approved")}
+                isApprovingDraft={approveScopingDraft.isPending}
+                onApproveDraft={handleApproveScopingDraft}
+                onSubmit={handleScopingTurn}
+                labels={{
+                  title: t(($) => $.autonomous_scoping.title),
+                  readiness: t(($) => $.autonomous_scoping.readiness),
+                  missingDimensions: t(($) => $.autonomous_scoping.missing_dimensions),
+                  answer: t(($) => $.autonomous_scoping.answer),
+                  send: t(($) => $.autonomous_scoping.send),
+                  waiting: t(($) => $.autonomous_scoping.waiting),
+                  processing: t(($) => $.autonomous_scoping.processing),
+                  ready: t(($) => $.autonomous_scoping.ready),
+                  rejected: t(($) => $.autonomous_scoping.rejected),
+                  revision: t(($) => $.autonomous_scoping.revision),
+                  error: t(($) => $.autonomous_scoping.error),
+                  conversation: t(($) => $.autonomous_scoping.conversation),
+                  emptyConversation: t(($) => $.autonomous_scoping.empty_conversation),
+                  user: t(($) => $.autonomous_scoping.user),
+                  assistant: t(($) => $.autonomous_scoping.assistant),
+                  conversationLoading: t(($) => $.autonomous_scoping.conversation_loading),
+                  conversationError: t(($) => $.autonomous_scoping.conversation_error),
+                  queued: t(($) => $.autonomous_scoping.queued),
+                  retry: t(($) => $.autonomous_scoping.retry),
+                  specification: t(($) => $.autonomous_scoping.specification),
+                  unapproved: t(($) => $.autonomous_scoping.unapproved),
+                  approved: t(($) => $.autonomous_scoping.approved),
+                  approveDraft: t(($) => $.autonomous_scoping.approve_draft),
+                  approvingDraft: t(($) => $.autonomous_scoping.approving_draft),
+                  approvalError: t(($) => $.autonomous_scoping.approval_error),
+                  specificationEmpty: t(($) => $.autonomous_scoping.specification_empty),
+                  goal: t(($) => $.autonomous_scoping.goal),
+                  summary: t(($) => $.autonomous_scoping.summary),
+                  requirements: t(($) => $.autonomous_scoping.requirements),
+                  constraints: t(($) => $.autonomous_scoping.constraints),
+                  nonGoals: t(($) => $.autonomous_scoping.non_goals),
+                  definitionOfDone: t(($) => $.autonomous_scoping.definition_of_done),
+                }}
+              />
+            ) : null}
+            {docSyncInbox.isError ? (
+              <Card>
+                <CardContent className="py-4 text-caption text-destructive" role="alert">
+                  {t(($) => $.doc_sync_inbox.error)}
+                </CardContent>
+              </Card>
+            ) : docSyncInbox.data ? (
+              <AutonomousDocSyncInboxCard
+                inbox={docSyncInbox.data}
+                canControl={canControl}
+                isPending={reviewDocSyncInbox.isPending}
+                onReview={async (inboxId, review) => {
+                  await reviewDocSyncInbox.mutateAsync({ projectId, inboxId, review });
+                }}
+                labels={{
+                  title: t(($) => $.doc_sync_inbox.title),
+                  pending: t(($) => $.doc_sync_inbox.pending),
+                  conflict: t(($) => $.doc_sync_inbox.conflict),
+                  empty: t(($) => $.doc_sync_inbox.empty),
+                  digest: t(($) => $.doc_sync_inbox.digest),
+                  previousDigest: t(($) => $.doc_sync_inbox.previous_digest),
+                  conflictDetails: t(($) => $.doc_sync_inbox.conflict_details),
+                  parseError: t(($) => $.doc_sync_inbox.parse_error),
+                  rejected: t(($) => $.doc_sync_inbox.rejected),
+                  staged: t(($) => $.doc_sync_inbox.staged),
+                  reject: t(($) => $.doc_sync_inbox.reject),
+                  stageSpecification: t(($) => $.doc_sync_inbox.stage_specification),
+                  stagePlan: t(($) => $.doc_sync_inbox.stage_plan),
+                  reviewTitle: t(($) => $.doc_sync_inbox.review_title),
+                  reviewDescription: t(($) => $.doc_sync_inbox.review_description),
+                  rationale: t(($) => $.doc_sync_inbox.rationale),
+                  rationalePlaceholder: t(($) => $.doc_sync_inbox.rationale_placeholder),
+                  changedFields: t(($) => $.doc_sync_inbox.changed_fields),
+                  structuredDraft: t(($) => $.doc_sync_inbox.structured_draft),
+                  linkedPlanDraft: t(($) => $.doc_sync_inbox.linked_plan_draft),
+                  linkedPlanDescription: t(($) => $.doc_sync_inbox.linked_plan_description),
+                  invalidJson: t(($) => $.doc_sync_inbox.invalid_json),
+                  noBase: t(($) => $.doc_sync_inbox.no_base),
+                  stagePlanConstraints: t(($) => $.doc_sync_inbox.stage_plan_constraints),
+                  planNotEditable: t(($) => $.doc_sync_inbox.plan_not_editable),
+                  rejectDescription: t(($) => $.doc_sync_inbox.reject_description),
+                  cancel: t(($) => $.doc_sync_inbox.cancel),
+                  submit: t(($) => $.doc_sync_inbox.submit),
+                  reviewError: t(($) => $.doc_sync_inbox.review_error),
+                  adminOnly: t(($) => $.doc_sync_inbox.admin_only),
+                  awaitingApproval: t(($) => $.doc_sync_inbox.awaiting_approval),
+                  approvalNextStep: t(($) => $.doc_sync_inbox.approval_next_step),
+                }}
+              />
+            ) : null}
             {data.specification ? (
               <AutonomousSpecificationApprovalCard
                 specification={data.specification}
@@ -2278,8 +2539,9 @@ export function AutonomousControlCenter({
                       !data.specification.is_proposal
                     }
                     canControl={canControl}
-                    isPending={approvePlan.isPending}
+                    isPending={approvePlan.isPending || updatePlanDraft.isPending}
                     onApprove={handleApprovePlan}
+                    onSaveDraft={handleSavePlanDraft}
                     labels={{
                       title: t(($) => $.plan_approval.title),
                       pendingDescription: t(
@@ -2295,6 +2557,27 @@ export function AutonomousControlCenter({
                         ($) => $.specification_approval.plan_approval_required,
                       ),
                       approve: t(($) => $.plan_approval.approve),
+                      edit: t(($) => $.plan_approval.edit),
+                      saveDraft: t(($) => $.plan_approval.save_draft),
+                      addTask: t(($) => $.plan_approval.add_task),
+                      removeTask: t(($) => $.plan_approval.remove_task),
+                      moveUp: t(($) => $.plan_approval.move_up),
+                      moveDown: t(($) => $.plan_approval.move_down),
+                      taskTitle: t(($) => $.plan_approval.task_title),
+                      taskDescription: t(($) => $.plan_approval.task_description),
+                      acceptanceCriteria: t(($) => $.plan_approval.acceptance_criteria),
+                      requirementIds: t(($) => $.plan_approval.requirement_ids),
+                      requiredRoleFamily: t(($) => $.plan_approval.required_role_family),
+                      requiredCapabilities: t(($) => $.plan_approval.required_capabilities),
+                      risk: t(($) => $.plan_approval.risk),
+                      maxAttempts: t(($) => $.plan_approval.max_attempts),
+                      parentEpic: t(($) => $.plan_approval.parent_epic),
+                      selectEpic: t(($) => $.plan_approval.select_epic),
+                      noEpic: t(($) => $.plan_approval.no_epic),
+                      draftValidationError: t(($) => $.plan_approval.draft_validation_error),
+                      dependencies: t(($) => $.plan_approval.dependencies),
+                      saveError: t(($) => $.plan_approval.save_error),
+                      cancel: t(($) => $.plan_approval.cancel),
                     }}
                   />
                 ) : null}
@@ -2381,6 +2664,7 @@ export function AutonomousControlCenter({
                         const incoming = data.plan?.edges.filter(
                           (edge) => edge.to === node.key,
                         );
+                        const deliverableReview = data.deliverable_reviews?.[node.id];
                         return (
                           <div
                             key={node.id}
@@ -2431,6 +2715,36 @@ export function AutonomousControlCenter({
                                 ) : null}
                               </div>
                             </div>
+                            {deliverableReview ? (
+                              <div className="mt-3">
+                                <AutonomousDeliverableReviewCard
+                                  review={deliverableReview}
+                                  nodeTitle={node.title}
+                                  canControl={canControl}
+                                  isPending={decideDeliverable.isPending}
+                                  onDecision={(decision, digest, rationale) => handleDeliverableDecision(node.id, decision, digest, rationale)}
+                                  labels={{
+                                    title: t(($) => $.deliverable_review.title),
+                                    risk: t(($) => $.deliverable_review.risk),
+                                    diff: t(($) => $.deliverable_review.diff),
+                                    files: t(($) => $.deliverable_review.files),
+                                    lines: t(($) => $.deliverable_review.lines),
+                                    digest: t(($) => $.deliverable_review.digest),
+                                    approve: t(($) => $.deliverable_review.approve),
+                                    reject: t(($) => $.deliverable_review.reject),
+                                    rejectionDescription: t(($) => $.deliverable_review.rejection_description),
+                                    reason: t(($) => $.deliverable_review.reason),
+                                    reasonPlaceholder: t(($) => $.deliverable_review.reason_placeholder),
+                                    reasonRequired: t(($) => $.deliverable_review.reason_required),
+                                    cancel: t(($) => $.deliverable_review.cancel),
+                                    submitReject: t(($) => $.deliverable_review.submit_reject),
+                                    evidence: t(($) => $.deliverable_review.evidence),
+                                    decisionError: t(($) => $.deliverable_review.decision_error),
+                                    adminOnly: t(($) => $.deliverable_review.admin_only),
+                                  }}
+                                />
+                              </div>
+                            ) : null}
                             <div className="mt-3 grid gap-2 text-caption sm:grid-cols-3">
                               <div>
                                 <span className="text-muted-foreground">Role</span>
@@ -2635,6 +2949,7 @@ export function AutonomousControlCenter({
                 </CardContent>
               </Card>
             )}
+            </section>
           </TabsContent>
 
           <TabsContent value="brain" className="space-y-4">

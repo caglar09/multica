@@ -3,7 +3,9 @@ package projectorchestration
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -100,6 +102,9 @@ func TestApprovePlanTxWritesApprovalLedger(t *testing.T) {
 	if stored.Status != "awaiting_approval" {
 		t.Fatalf("high-risk replan status = %q, want awaiting_approval", stored.Status)
 	}
+	if _, err := fixture.pool.Exec(fixture.ctx, `UPDATE autonomous_project_plan SET status='active' WHERE id=$1::uuid`, fixture.initialPlan.ID); err != nil {
+		t.Fatalf("keep prior active revision while replacement awaits approval: %v", err)
+	}
 
 	actorID := uuid.New()
 	tx, err := fixture.pool.Begin(fixture.ctx)
@@ -116,6 +121,13 @@ func TestApprovePlanTxWritesApprovalLedger(t *testing.T) {
 	}
 	if err := tx.Commit(fixture.ctx); err != nil {
 		t.Fatalf("commit plan approval: %v", err)
+	}
+	var priorStatus string
+	if err := fixture.pool.QueryRow(fixture.ctx, `SELECT status FROM autonomous_project_plan WHERE id=$1::uuid`, fixture.initialPlan.ID).Scan(&priorStatus); err != nil {
+		t.Fatalf("read prior plan revision status: %v", err)
+	}
+	if priorStatus != "superseded" {
+		t.Fatalf("prior active plan status after replacement approval = %q, want superseded", priorStatus)
 	}
 
 	var count int64
@@ -145,6 +157,84 @@ func TestApprovePlanTxWritesApprovalLedger(t *testing.T) {
 		t.Fatalf("plan approval ledger = count %d, actor %q, actor display %q, subject %q, digest %q, decision %q, rationale %q, origin %q, revision %d", count, actor, actorDisplay, subjectID, subjectDigest, decision, rationale, origin, subjectRevision)
 	}
 	t.Log("PLAN_APPROVAL_LEDGER_GATE_PASS")
+}
+
+func TestStagedDocumentPlanApprovalRejectsExecutionDrift(t *testing.T) {
+	fixture := newWave3ChangeFixtureWithApprovedSpecification(t)
+	baseID := wave3UUID(t, fixture.initialPlan.ID)
+	if _, err := fixture.pool.Exec(fixture.ctx, `UPDATE autonomous_project_plan SET status='active' WHERE id=$1`, baseID); err != nil {
+		t.Fatalf("set base plan active: %v", err)
+	}
+	contentDigest := strings.Repeat("d", 64)
+	var candidateID pgtype.UUID
+	if err := fixture.pool.QueryRow(fixture.ctx, `INSERT INTO autonomous_project_plan(workspace_id,project_id,revision,source_revision,specification_revision_id,planner_name,planner_model,goal,specification,policy,status,plan_digest) SELECT workspace_id,project_id,revision+1,$2,specification_revision_id,'Document sync','',goal,specification,policy,'awaiting_approval',repeat('0',64) FROM autonomous_project_plan WHERE id=$1 RETURNING id`, baseID, "doc-sync:1:"+contentDigest).Scan(&candidateID); err != nil {
+		t.Fatalf("create staged plan candidate: %v", err)
+	}
+	if _, err := fixture.pool.Exec(fixture.ctx, `INSERT INTO autonomous_project_plan_node(plan_id,workspace_id,project_id,node_key,kind,title,description,status,priority,required_role_family,required_capabilities,acceptance_criteria,risk_level,spec_revision,assigned_role,assigned_agent_id,materialized_issue_id,attempt,max_attempts,ready_at,started_at,completed_at,blocked_reason,is_epic,parent_epic_key,requirement_ids,logical_node_id,blocked_category,evidence_bundle,evidence_digest,human_review_required,evidence_gate_enforced) SELECT $1,workspace_id,project_id,node_key,kind,title,description,status,priority,required_role_family,required_capabilities,acceptance_criteria,risk_level,spec_revision,assigned_role,assigned_agent_id,materialized_issue_id,attempt,max_attempts,ready_at,started_at,completed_at,blocked_reason,is_epic,parent_epic_key,requirement_ids,logical_node_id,blocked_category,evidence_bundle,evidence_digest,human_review_required,evidence_gate_enforced FROM autonomous_project_plan_node WHERE plan_id=$2`, candidateID, baseID); err != nil {
+		t.Fatalf("copy staged task snapshot: %v", err)
+	}
+	if _, err := fixture.pool.Exec(fixture.ctx, `INSERT INTO autonomous_project_plan_edge(plan_id,workspace_id,project_id,from_node_key,to_node_key,dependency_type,required_artifact_type) SELECT $1,workspace_id,project_id,from_node_key,to_node_key,dependency_type,required_artifact_type FROM autonomous_project_plan_edge WHERE plan_id=$2`, candidateID, baseID); err != nil {
+		t.Fatalf("copy staged dependencies: %v", err)
+	}
+	var candidateDigest string
+	if err := fixture.pool.QueryRow(fixture.ctx, `UPDATE autonomous_project_plan SET plan_digest=autonomous_project_plan_digest(id) WHERE id=$1 RETURNING plan_digest`, candidateID).Scan(&candidateDigest); err != nil {
+		t.Fatalf("digest staged plan: %v", err)
+	}
+	if _, err := fixture.pool.Exec(fixture.ctx, `INSERT INTO autonomous_project_doc_sync_inbox(workspace_id,project_id,daemon_id,document_path,content,content_digest,status,staged_plan_id,staged_base_plan_id,staged_base_plan_revision,staged_base_plan_digest) VALUES($1,$2,'test-daemon','docs/TASKS.md','# tasks',$3,'staged',$4,$5,$6,$7)`, fixture.workspaceID, fixture.projectID, contentDigest, candidateID, baseID, fixture.initialPlan.Revision, fixture.initialPlan.PlanDigest); err != nil {
+		t.Fatalf("link staged plan baseline: %v", err)
+	}
+	// Hold a task transition after staging while approval reaches the row lock.
+	transitionTx, err := fixture.pool.Begin(fixture.ctx)
+	if err != nil {
+		t.Fatalf("begin concurrent task transition: %v", err)
+	}
+	defer transitionTx.Rollback(fixture.ctx)
+	if _, err := transitionTx.Exec(fixture.ctx, `UPDATE autonomous_project_plan_node SET status='running',attempt=attempt+1 WHERE id=(SELECT id FROM autonomous_project_plan_node WHERE plan_id=$1 ORDER BY node_key LIMIT 1)`, baseID); err != nil {
+		t.Fatalf("advance source task after staging: %v", err)
+	}
+	type approvalResult struct {
+		approved bool
+		err      error
+	}
+	approval := make(chan approvalResult, 1)
+	go func() {
+		tx, beginErr := fixture.pool.Begin(fixture.ctx)
+		if beginErr != nil {
+			approval <- approvalResult{err: beginErr}
+			return
+		}
+		defer tx.Rollback(fixture.ctx)
+		approved, approveErr := ApprovePlanTx(fixture.ctx, tx, fixture.workspaceID, fixture.projectID, candidateDigest, uuid.NewString())
+		approval <- approvalResult{approved: approved, err: approveErr}
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		var waiting bool
+		if err := fixture.pool.QueryRow(fixture.ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE 'SELECT id FROM autonomous_project_plan_node WHERE plan_id%FOR UPDATE%')`).Scan(&waiting); err != nil {
+			t.Fatalf("observe concurrent approval lock: %v", err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("plan approval did not block on the concurrently changing task row")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := transitionTx.Commit(fixture.ctx); err != nil {
+		t.Fatalf("commit concurrent task transition: %v", err)
+	}
+	result := <-approval
+	if !errors.Is(result.err, ErrStaleDocumentPlanBase) || result.approved {
+		t.Fatalf("concurrent stale staged plan approval = (%v,%v), want false and ErrStaleDocumentPlanBase", result.approved, result.err)
+	}
+	var status string
+	if err := fixture.pool.QueryRow(fixture.ctx, `SELECT status FROM autonomous_project_plan WHERE id=$1`, candidateID).Scan(&status); err != nil {
+		t.Fatalf("read candidate status: %v", err)
+	}
+	if status != "awaiting_approval" {
+		t.Fatalf("stale candidate status = %q, want awaiting_approval", status)
+	}
 }
 
 func TestFinalizePlanLifecycleWritesApprovalLedger(t *testing.T) {

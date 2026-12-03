@@ -12,6 +12,9 @@ services:
         COMMIT: ${COMMIT:-unknown}
         DATE: ${DATE:-unknown}
 
+  quality-gate:
+    image: multica-backend:dev
+
   frontend:
     image: multica-web:dev
     build:

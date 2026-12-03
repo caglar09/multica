@@ -40,6 +40,33 @@ func canonicalGoalReviewContext(spec projectorchestration.ProjectSpecification) 
 	return context, nil
 }
 
+func scopeGoalReviewContext(context goalReviewContext, requirementIDs []string) (goalReviewContext, error) {
+	if len(requirementIDs) == 0 {
+		return context, nil
+	}
+
+	canonical := make(map[string]goalReviewRequirement, len(context.Requirements))
+	for _, requirement := range context.Requirements {
+		canonical[requirement.ID] = requirement
+	}
+
+	scoped := context
+	scoped.Requirements = make([]goalReviewRequirement, 0, len(requirementIDs))
+	seen := make(map[string]struct{}, len(requirementIDs))
+	for _, id := range requirementIDs {
+		if _, exists := seen[id]; exists {
+			return goalReviewContext{}, fmt.Errorf("plan node repeats canonical review requirement %q", id)
+		}
+		requirement, exists := canonical[id]
+		if !exists {
+			return goalReviewContext{}, fmt.Errorf("plan node references unknown canonical review requirement %q", id)
+		}
+		seen[id] = struct{}{}
+		scoped.Requirements = append(scoped.Requirements, requirement)
+	}
+	return scoped, nil
+}
+
 func (context goalReviewContext) promptText() (string, error) {
 	encoded, err := json.Marshal(context)
 	if err != nil {

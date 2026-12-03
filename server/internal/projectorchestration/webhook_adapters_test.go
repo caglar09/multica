@@ -376,8 +376,7 @@ func TestWebhookQualityGateRunnerRequiresExactCommitEvidence(t *testing.T) {
 			for key, want := range map[string]any{
 				"action": "quality_gate", "task_id": util.UUIDToString(request.TaskID),
 				"worktree_path": request.WorktreePath, "repo_path": request.RepoPath,
-				"commit_sha": request.CommitSHA, "expected_command": "go test -v ./...",
-				"expected_image": qualityGoImage, "expected_runner_type": "webhook_oci",
+				"commit_sha": request.CommitSHA, "expected_runner_type": "webhook_oci",
 			} {
 				if body[key] != want {
 					t.Errorf("webhook payload %s = %v, want %v", key, body[key], want)

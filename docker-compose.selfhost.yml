@@ -64,6 +64,31 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     restart: unless-stopped
 
+  # This service has host-level authority through the Docker API socket. Keep
+  # it isolated from the backend; only the constrained runner receives task code.
+  # It exits before listening when its source/scratch roots are not configured.
+  quality-gate:
+    profiles: ["quality-gate"]
+    image: ${MULTICA_BACKEND_IMAGE:-ghcr.io/multica-ai/multica-backend}:${MULTICA_IMAGE_TAG:-latest}
+    entrypoint: ["/app/quality-gate"]
+    environment:
+      MULTICA_QUALITY_GATE_ENABLED: ${MULTICA_QUALITY_GATE_ENABLED:-}
+      MULTICA_AUTONOMOUS_WEBHOOK_BEARER_TOKEN: ${MULTICA_AUTONOMOUS_WEBHOOK_BEARER_TOKEN:-}
+      MULTICA_QUALITY_GATE_REPOSITORY_ROOT: ${MULTICA_QUALITY_GATE_REPOSITORY_ROOT:-}
+      MULTICA_QUALITY_GATE_SCRATCH_ROOT: ${MULTICA_QUALITY_GATE_SCRATCH_ROOT:-}
+      TMPDIR: ${MULTICA_QUALITY_GATE_SCRATCH_ROOT:-/quality-gate-disabled/scratch}
+    volumes:
+      - type: bind
+        source: ${MULTICA_QUALITY_GATE_REPOSITORY_ROOT:-/dev/null}
+        target: ${MULTICA_QUALITY_GATE_REPOSITORY_ROOT:-/quality-gate-disabled/repository}
+        read_only: true
+      - type: bind
+        source: ${MULTICA_QUALITY_GATE_SCRATCH_ROOT:-/dev/null}
+        target: ${MULTICA_QUALITY_GATE_SCRATCH_ROOT:-/quality-gate-disabled/scratch}
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+
   backend:
     image: ${MULTICA_BACKEND_IMAGE:-ghcr.io/multica-ai/multica-backend}:${MULTICA_IMAGE_TAG:-latest}
     depends_on:
@@ -193,6 +218,9 @@ services:
       MULTICA_AUTONOMOUS_MAX_PROJECT_ATTEMPTS: ${MULTICA_AUTONOMOUS_MAX_PROJECT_ATTEMPTS:-100}
       MULTICA_AUTONOMOUS_REPOSITORY_ANALYZER_WEBHOOK_URL: ${MULTICA_AUTONOMOUS_REPOSITORY_ANALYZER_WEBHOOK_URL:-}
       MULTICA_AUTONOMOUS_QUALITY_GATE_WEBHOOK_URL: ${MULTICA_AUTONOMOUS_QUALITY_GATE_WEBHOOK_URL:-}
+      MULTICA_QUALITY_GATE_ENABLED: ${MULTICA_QUALITY_GATE_ENABLED:-}
+      MULTICA_QUALITY_GATE_REPOSITORY_ROOT: ${MULTICA_QUALITY_GATE_REPOSITORY_ROOT:-}
+      MULTICA_QUALITY_GATE_SCRATCH_ROOT: ${MULTICA_QUALITY_GATE_SCRATCH_ROOT:-}
       MULTICA_AUTONOMOUS_CONFLICT_RESOLVER_WEBHOOK_URL: ${MULTICA_AUTONOMOUS_CONFLICT_RESOLVER_WEBHOOK_URL:-}
       MULTICA_AUTONOMOUS_GOAL_DRIFT_WEBHOOK_URL: ${MULTICA_AUTONOMOUS_GOAL_DRIFT_WEBHOOK_URL:-}
       MULTICA_AUTONOMOUS_DEPLOYMENT_WEBHOOK_URL: ${MULTICA_AUTONOMOUS_DEPLOYMENT_WEBHOOK_URL:-}

@@ -106,22 +106,8 @@ func TestContextCompiler(t *testing.T) {
 			"summary":   "Preserve this authored summary.",
 			"non_goals": []string{strings.Repeat("x", 12000)},
 		})
-		specificationItems, err := authoritativeSpecificationItems("Retain all project scope", specification, "plan-2", nil)
-		if err != nil {
-			t.Fatalf("authoritativeSpecificationItems() error = %v", err)
-		}
-
-		items := testContextItems(specificationItems, `{"autonomy":"assisted"}`)
-		for _, name := range []string{"brain", "predecessor_artifacts", "structured_handoffs", "unresolved_findings", "repository_facts"} {
-			items[name] = []ContextItem{{Source: "test", Text: strings.Repeat("x", DefaultContextSectionBudgets[name]*4)}}
-		}
-		pkg := NewBoundedContext("implementation", NodeImplementation, "node-2", 1, 1, "", items)
-		wantSpecificationBudget := pkg.TotalTokenBudget - findContextSection(t, pkg, "policy").TokenBudget
-		if got := findContextSection(t, pkg, "specification").TokenBudget; got != wantSpecificationBudget {
-			t.Fatalf("specification budget = %d, want %d after reserving required policy", got, wantSpecificationBudget)
-		}
-		if err := validateAuthoritativeContext(pkg); !errors.Is(err, ErrAuthoritativeContextTruncated) {
-			t.Fatalf("validateAuthoritativeContext() error = %v, want ErrAuthoritativeContextTruncated", err)
+		if _, err := authoritativeSpecificationItems("Retain all project scope", specification, "plan-2", nil); !errors.Is(err, ErrAuthoritativeContextTruncated) {
+			t.Fatalf("authoritativeSpecificationItems() error = %v, want ErrAuthoritativeContextTruncated", err)
 		}
 	})
 
@@ -261,6 +247,7 @@ func marshalSpecification(t *testing.T, value any) []byte {
 
 func testContextItems(specification []ContextItem, policy string) map[string][]ContextItem {
 	items := map[string][]ContextItem{
+		"pinned_contract":       {},
 		"specification":         specification,
 		"policy":                {},
 		"brain":                 {},
@@ -269,6 +256,18 @@ func testContextItems(specification []ContextItem, policy string) map[string][]C
 		"unresolved_findings":   {},
 		"repository_facts":      {},
 	}
+	for _, item := range specification {
+		if item.Type == "pinned_project_contract" {
+			items["pinned_contract"] = append(items["pinned_contract"], item)
+		}
+	}
+	filtered := items["specification"][:0]
+	for _, item := range specification {
+		if item.Type != "pinned_project_contract" {
+			filtered = append(filtered, item)
+		}
+	}
+	items["specification"] = filtered
 	if policy != "" {
 		items["policy"] = []ContextItem{{Source: "project_policy", Text: policy}}
 	}
@@ -395,8 +394,21 @@ func (tx *contextCompilerTestTx) Exec(_ context.Context, query string, args ...a
 }
 
 func (tx *contextCompilerTestTx) Query(context.Context, string, ...any) (pgx.Rows, error) {
-	return nil, errors.New("unexpected context compiler row query")
+	return contextCompilerTestRows{}, nil
 }
+
+type contextCompilerTestRows struct{}
+
+func (contextCompilerTestRows) Close()                                       {}
+func (contextCompilerTestRows) Err() error                                   { return nil }
+func (contextCompilerTestRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
+func (contextCompilerTestRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+func (contextCompilerTestRows) Next() bool                                   { return false }
+func (contextCompilerTestRows) Scan(...any) error                            { return errors.New("no context rows") }
+func (contextCompilerTestRows) Values() ([]any, error)                       { return nil, errors.New("no context rows") }
+func (contextCompilerTestRows) RawValues() [][]byte                          { return nil }
+func (contextCompilerTestRows) Conn() *pgx.Conn                              { return nil }
+func (contextCompilerTestRows) TypeMap() *pgtype.Map                         { return pgtype.NewMap() }
 
 type contextCompilerTestRow struct {
 	err  error

@@ -275,29 +275,42 @@ func EnsureLifecycle(plan Plan) Plan {
 
 		changed := false
 		addGate := func(source NodeSpec, kind NodeKind, suffix, title, family string, risk RiskLevel, criteria string) {
-			if hasDownstreamKind(source.Key, kind, byKey, adj) {
+			if kind == NodeReview {
+				hasDirectReview := false
+				for _, targetKey := range adj[source.Key] {
+					target, exists := byKey[targetKey]
+					if !exists || target.Kind != NodeReview {
+						continue
+					}
+					hasDirectReview = true
+					target.AcceptanceCriteria = append([]string(nil), source.AcceptanceCriteria...)
+					target.RequirementIDs = append([]string(nil), source.RequirementIDs...)
+					byKey[targetKey] = target
+					for i := range plan.Nodes {
+						if plan.Nodes[i].Key == targetKey {
+							plan.Nodes[i] = target
+							changed = true
+							break
+						}
+					}
+				}
+				if hasDirectReview {
+					return
+				}
+			} else if hasDownstreamKind(source.Key, kind, byKey, adj) {
 				return
 			}
 			key := source.Key + "__" + suffix
-			if _, exists := byKey[key]; exists {
-				// A deterministic synthesized key already exists. Make sure the
-				// source can reach it; the fresh edge is safe because synthesized
-				// gates have no path back to their source.
-				edgeExists := false
-				for _, edge := range plan.Edges {
-					if edge.From == source.Key && edge.To == key &&
-						(edge.Type == DependencyHard || edge.Type == DependencyArtifact) {
-						edgeExists = true
-						break
-					}
+			for collision := 2; ; collision++ {
+				_, exists := byKey[key]
+				if !exists && !hasPath(key, source.Key, adj) {
+					break
 				}
-				if !edgeExists {
-					plan.Edges = append(plan.Edges, EdgeSpec{
-						From: source.Key, To: key, Type: DependencyHard,
-					})
-					changed = true
-				}
-				return
+				key = fmt.Sprintf("%s__%s_%d", source.Key, suffix, collision)
+			}
+			acceptanceCriteria := []string{criteria}
+			if kind == NodeReview {
+				acceptanceCriteria = append([]string(nil), source.AcceptanceCriteria...)
 			}
 			gate := NodeSpec{
 				Key:                  key,
@@ -309,7 +322,7 @@ func EnsureLifecycle(plan Plan) Plan {
 				Priority:             source.Priority,
 				RequiredRoleFamily:   family,
 				RequiredCapabilities: []string{suffix},
-				AcceptanceCriteria:   []string{criteria},
+				AcceptanceCriteria:   acceptanceCriteria,
 				Risk:                 risk,
 				MaxAttempts:          3,
 			}
@@ -366,6 +379,25 @@ func EnsureLifecycle(plan Plan) Plan {
 	return plan
 }
 
+func hasPath(from, to string, adj map[string][]string) bool {
+	visited := make(map[string]struct{})
+	stack := []string{from}
+	for len(stack) > 0 {
+		last := len(stack) - 1
+		current := stack[last]
+		stack = stack[:last]
+		if current == to {
+			return true
+		}
+		if _, ok := visited[current]; ok {
+			continue
+		}
+		visited[current] = struct{}{}
+		stack = append(stack, adj[current]...)
+	}
+	return false
+}
+
 func validateLifecycle(plan Plan) error {
 	byKey := make(map[string]NodeSpec, len(plan.Nodes))
 	adj := make(map[string][]string, len(plan.Nodes))
@@ -384,7 +416,7 @@ func validateLifecycle(plan Plan) error {
 			continue
 		}
 		switch node.Kind {
-		case NodeImplementation, NodeMigration:
+		case NodeImplementation, NodeMigration, NodeIntegration:
 			hasImplementation = true
 		case NodeDeploy:
 			if plan.Policy.Autonomy == AutonomyAssisted || plan.Policy.Autonomy == AutonomyDevelopment {
@@ -405,8 +437,19 @@ func validateLifecycle(plan Plan) error {
 			if node.Kind != NodeImplementation && node.Kind != NodeMigration && node.Kind != NodeIntegration {
 				continue
 			}
-			if !hasDownstreamKind(node.Key, NodeReview, byKey, adj) {
-				return fmt.Errorf("%w: node %q requires a downstream independent review", ErrInvalidPlan, node.Key)
+			hasDirectReview := false
+			for _, targetKey := range adj[node.Key] {
+				target, exists := byKey[targetKey]
+				if !exists || target.Kind != NodeReview {
+					continue
+				}
+				hasDirectReview = true
+				if !sameStringSet(node.AcceptanceCriteria, target.AcceptanceCriteria) || !sameStringSet(node.RequirementIDs, target.RequirementIDs) {
+					return fmt.Errorf("%w: review node %q must use the acceptance criteria and requirement IDs from implementation node %q", ErrInvalidPlan, target.Key, node.Key)
+				}
+			}
+			if !hasDirectReview {
+				return fmt.Errorf("%w: node %q requires a directly linked independent review", ErrInvalidPlan, node.Key)
 			}
 			impact := AssessImpact(node, plan.Policy)
 			for _, gate := range impact.RequiredGates {

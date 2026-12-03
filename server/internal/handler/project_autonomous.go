@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/projectorchestration"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/teamprovision"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -44,11 +46,24 @@ type AutonomousProjectBootstrapResponse struct {
 	UpdatedAt     string          `json:"updated_at"`
 }
 
+type AutonomousScopingResponse struct {
+	Status            string                                     `json:"status"`
+	ReadinessScore    int                                        `json:"readiness_score"`
+	MissingDimensions []string                                   `json:"missing_dimensions"`
+	TurnCount         int                                        `json:"turn_count"`
+	Questions         []projectorchestration.ScopingQuestion     `json:"questions"`
+	Specification     *projectorchestration.ProjectSpecification `json:"specification,omitempty"`
+	SessionID         string                                     `json:"session_id,omitempty"`
+	TaskID            string                                     `json:"task_id,omitempty"`
+	PendingTaskID     string                                     `json:"pending_task_id,omitempty"`
+}
+
 type AutonomousTeamDraftResponse struct {
 	Status                  string          `json:"status"`
 	PlannerName             string          `json:"planner_name"`
 	PlannerModel            *string         `json:"planner_model"`
 	Plan                    json.RawMessage `json:"plan"`
+	SelectionDigest         string          `json:"selection_digest"`
 	DefaultRuntimeID        *string         `json:"default_runtime_id"`
 	DefaultSkillIDs         []string        `json:"default_skill_ids"`
 	CreatedAt               string          `json:"created_at"`
@@ -78,6 +93,7 @@ type AutonomousTeamMemberResponse struct {
 	AgentName         string          `json:"agent_name"`
 	Capabilities      json.RawMessage `json:"capabilities"`
 	Responsibilities  json.RawMessage `json:"responsibilities"`
+	AuthorityBoundary json.RawMessage `json:"authority_boundary"`
 	Reason            string          `json:"reason"`
 	Active            bool            `json:"active"`
 	CurrentTaskID     *string         `json:"current_task_id"`
@@ -191,28 +207,30 @@ type AutonomousBrainResponse struct {
 }
 
 type AutonomousProjectResponse struct {
-	Partial         bool                                    `json:"partial"`
-	MissingSections []string                                `json:"missing_sections"`
-	Enabled         bool                                    `json:"enabled"`
-	Control         AutonomousControlResponse               `json:"control"`
-	Health          AutonomousProjectHealthResponse         `json:"health"`
-	Bootstrap       *AutonomousProjectBootstrapResponse     `json:"bootstrap"`
-	Draft           *AutonomousTeamDraftResponse            `json:"draft"`
-	Runtimes        []AutonomousRuntimeOptionResponse       `json:"runtimes"`
-	Skills          []AutonomousSkillOptionResponse         `json:"skills"`
-	Team            *AutonomousTeamResponse                 `json:"team"`
-	Workflows       []AutonomousWorkflowResponse            `json:"workflows"`
-	Actions         []AutonomousActionResponse              `json:"actions"`
-	Activity        []AutonomousActivityResponse            `json:"activity"`
-	Decisions       []AutonomousDecisionResponse            `json:"decisions"`
-	Plan            *AutonomousProjectPlanResponse          `json:"plan"`
-	QualityGates    []AutonomousQualityGateResponse         `json:"quality_gates"`
-	Deployments     []AutonomousProjectDeploymentResponse   `json:"deployments"`
-	Escalations     []AutonomousEscalationResponse          `json:"escalations"`
-	Diagnostics     []AutonomousDiagnosticResponse          `json:"diagnostics"`
-	Budget          *AutonomousBudgetResponse               `json:"budget"`
-	Brain           *AutonomousBrainResponse                `json:"brain"`
-	Specification   *AutonomousProjectSpecificationResponse `json:"specification"`
+	Partial            bool                                           `json:"partial"`
+	MissingSections    []string                                       `json:"missing_sections"`
+	Enabled            bool                                           `json:"enabled"`
+	Control            AutonomousControlResponse                      `json:"control"`
+	Health             AutonomousProjectHealthResponse                `json:"health"`
+	Bootstrap          *AutonomousProjectBootstrapResponse            `json:"bootstrap"`
+	Scoping            *AutonomousScopingResponse                     `json:"scoping,omitempty"`
+	Draft              *AutonomousTeamDraftResponse                   `json:"draft"`
+	Runtimes           []AutonomousRuntimeOptionResponse              `json:"runtimes"`
+	Skills             []AutonomousSkillOptionResponse                `json:"skills"`
+	Team               *AutonomousTeamResponse                        `json:"team"`
+	Workflows          []AutonomousWorkflowResponse                   `json:"workflows"`
+	Actions            []AutonomousActionResponse                     `json:"actions"`
+	Activity           []AutonomousActivityResponse                   `json:"activity"`
+	Decisions          []AutonomousDecisionResponse                   `json:"decisions"`
+	Plan               *AutonomousProjectPlanResponse                 `json:"plan"`
+	DeliverableReviews map[string]AutonomousDeliverableReviewResponse `json:"deliverable_reviews"`
+	QualityGates       []AutonomousQualityGateResponse                `json:"quality_gates"`
+	Deployments        []AutonomousProjectDeploymentResponse          `json:"deployments"`
+	Escalations        []AutonomousEscalationResponse                 `json:"escalations"`
+	Diagnostics        []AutonomousDiagnosticResponse                 `json:"diagnostics"`
+	Budget             *AutonomousBudgetResponse                      `json:"budget"`
+	Brain              *AutonomousBrainResponse                       `json:"brain"`
+	Specification      *AutonomousProjectSpecificationResponse        `json:"specification"`
 }
 
 type AutonomousProjectSpecificationResponse struct {
@@ -395,34 +413,49 @@ func markAutonomousSnapshotPartial(resp *AutonomousProjectResponse, section stri
 }
 
 type AutonomousProjectPlanNodeResponse struct {
-	ID                  string          `json:"id"`
-	Key                 string          `json:"key"`
-	IsEpic              bool            `json:"is_epic"`
-	ParentEpicKey       *string         `json:"parent_epic_key"`
-	Kind                string          `json:"kind"`
-	Title               string          `json:"title"`
-	Status              string          `json:"status"`
-	Priority            int             `json:"priority"`
-	Risk                string          `json:"risk"`
-	RequiredRoleFamily  *string         `json:"required_role_family"`
-	AssignedRole        *string         `json:"assigned_role"`
-	AssignedAgentID     *string         `json:"assigned_agent_id"`
-	MaterializedIssueID *string         `json:"materialized_issue_id"`
-	Attempt             int             `json:"attempt"`
-	MaxAttempts         int             `json:"max_attempts"`
-	BlockedCategory     *string         `json:"blocked_category"`
-	BlockedReason       *string         `json:"blocked_reason"`
-	IssueStatus         *string         `json:"issue_status"`
-	WorkflowState       *string         `json:"workflow_state"`
-	AcceptanceCriteria  json.RawMessage `json:"acceptance_criteria"`
-	RequirementIDs      json.RawMessage `json:"requirement_ids"`
-	UpdatedAt           string          `json:"updated_at"`
+	ID                   string          `json:"id"`
+	Key                  string          `json:"key"`
+	IsEpic               bool            `json:"is_epic"`
+	ParentEpicKey        *string         `json:"parent_epic_key"`
+	Kind                 string          `json:"kind"`
+	Title                string          `json:"title"`
+	Description          string          `json:"description"`
+	Status               string          `json:"status"`
+	Priority             int             `json:"priority"`
+	Risk                 string          `json:"risk"`
+	RequiredRoleFamily   *string         `json:"required_role_family"`
+	RequiredCapabilities json.RawMessage `json:"required_capabilities"`
+	AssignedRole         *string         `json:"assigned_role"`
+	AssignedAgentID      *string         `json:"assigned_agent_id"`
+	MaterializedIssueID  *string         `json:"materialized_issue_id"`
+	Attempt              int             `json:"attempt"`
+	MaxAttempts          int             `json:"max_attempts"`
+	BlockedCategory      *string         `json:"blocked_category"`
+	BlockedReason        *string         `json:"blocked_reason"`
+	IssueStatus          *string         `json:"issue_status"`
+	WorkflowState        *string         `json:"workflow_state"`
+	AcceptanceCriteria   json.RawMessage `json:"acceptance_criteria"`
+	RequirementIDs       json.RawMessage `json:"requirement_ids"`
+	EvidenceBundle       json.RawMessage `json:"evidence_bundle,omitempty"`
+	EvidenceDigest       *string         `json:"evidence_digest,omitempty"`
+	HumanReviewRequired  bool            `json:"human_review_required"`
+	UpdatedAt            string          `json:"updated_at"`
 }
 
 type AutonomousProjectPlanEdgeResponse struct {
 	From string `json:"from"`
 	To   string `json:"to"`
 	Type string `json:"type"`
+}
+
+type AutonomousDeliverableReviewResponse struct {
+	Status              string          `json:"status"`
+	EvidenceDigest      string          `json:"evidence_digest"`
+	RequiresHumanReview bool            `json:"requires_human_review"`
+	Risk                string          `json:"risk"`
+	DiffFiles           int             `json:"diff_files"`
+	DiffLines           int             `json:"diff_lines"`
+	Evidence            json.RawMessage `json:"evidence"`
 }
 
 type AutonomousProjectPlanResponse struct {
@@ -525,18 +558,19 @@ func (h *Handler) GetProjectAutonomousControlCenter(w http.ResponseWriter, r *ht
 	}
 
 	resp := AutonomousProjectResponse{
-		Runtimes:        []AutonomousRuntimeOptionResponse{},
-		Skills:          []AutonomousSkillOptionResponse{},
-		Workflows:       []AutonomousWorkflowResponse{},
-		Actions:         []AutonomousActionResponse{},
-		Activity:        []AutonomousActivityResponse{},
-		Decisions:       []AutonomousDecisionResponse{},
-		QualityGates:    []AutonomousQualityGateResponse{},
-		Deployments:     []AutonomousProjectDeploymentResponse{},
-		MissingSections: []string{},
-		Escalations:     []AutonomousEscalationResponse{},
-		Diagnostics:     []AutonomousDiagnosticResponse{},
-		Health:          AutonomousProjectHealthResponse{Status: "idle"},
+		Runtimes:           []AutonomousRuntimeOptionResponse{},
+		Skills:             []AutonomousSkillOptionResponse{},
+		Workflows:          []AutonomousWorkflowResponse{},
+		Actions:            []AutonomousActionResponse{},
+		Activity:           []AutonomousActivityResponse{},
+		Decisions:          []AutonomousDecisionResponse{},
+		DeliverableReviews: map[string]AutonomousDeliverableReviewResponse{},
+		QualityGates:       []AutonomousQualityGateResponse{},
+		Deployments:        []AutonomousProjectDeploymentResponse{},
+		MissingSections:    []string{},
+		Escalations:        []AutonomousEscalationResponse{},
+		Diagnostics:        []AutonomousDiagnosticResponse{},
+		Health:             AutonomousProjectHealthResponse{Status: "idle"},
 	}
 
 	var pausedAt, cancelledAt, replanRequestedAt, replanCompletedAt pgtype.Timestamptz
@@ -631,6 +665,42 @@ func (h *Handler) GetProjectAutonomousControlCenter(w http.ResponseWriter, r *ht
 		}
 	} else if !errors.Is(bootstrapErr, pgx.ErrNoRows) {
 		writeError(w, http.StatusInternalServerError, "failed to load autonomous project bootstrap")
+		return
+	}
+
+	var scopingSpecJSON []byte
+	var scopingTurns int
+	var scopingStatus string
+	var pendingTaskID pgtype.UUID
+	scopingErr := h.DB.QueryRow(r.Context(), `
+		SELECT draft_spec, turn_count, status, pending_task_id
+		FROM autonomous_project_scoping_state
+		WHERE workspace_id = $1 AND project_id = $2
+	`, workspaceID, projectID).Scan(&scopingSpecJSON, &scopingTurns, &scopingStatus, &pendingTaskID)
+	if scopingErr == nil {
+		var specification projectorchestration.ProjectSpecification
+		if err := json.Unmarshal(scopingSpecJSON, &specification); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to decode autonomous project scoping state")
+			return
+		}
+		assessment := projectorchestration.AssessScoping(specification)
+		if scopingStatus == "ready_for_approval" && !assessment.Ready {
+			scopingStatus = "needs_input"
+		}
+		resp.Scoping = &AutonomousScopingResponse{
+			Status: scopingStatus, ReadinessScore: assessment.ReadinessScore,
+			MissingDimensions: assessment.MissingDimensions, TurnCount: scopingTurns,
+			Questions: assessment.Questions, Specification: &specification,
+			PendingTaskID: uuidToString(pendingTaskID),
+		}
+	} else if errors.Is(scopingErr, pgx.ErrNoRows) {
+		assessment := projectorchestration.AssessScoping(projectorchestration.ProjectSpecification{})
+		resp.Scoping = &AutonomousScopingResponse{
+			Status: "needs_input", ReadinessScore: assessment.ReadinessScore,
+			MissingDimensions: assessment.MissingDimensions, TurnCount: 0, Questions: assessment.Questions,
+		}
+	} else {
+		writeError(w, http.StatusInternalServerError, "failed to load autonomous project scoping state")
 		return
 	}
 
@@ -741,6 +811,11 @@ func (h *Handler) GetProjectAutonomousControlCenter(w http.ResponseWriter, r *ht
 		return
 	}
 	if draftErr == nil && (draftStatus == "awaiting_configuration" || draftStatus == "provisioning" || draftStatus == "applied") {
+		var selectionDigest string
+		if err := h.DB.QueryRow(r.Context(), `SELECT autonomous_project_team_selection_digest($1)`, projectID).Scan(&selectionDigest); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to calculate autonomous team selection digest")
+			return
+		}
 		defaultSkillIDs := make([]string, 0, len(resp.Skills))
 		for _, skill := range resp.Skills {
 			defaultSkillIDs = append(defaultSkillIDs, skill.ID)
@@ -751,6 +826,7 @@ func (h *Handler) GetProjectAutonomousControlCenter(w http.ResponseWriter, r *ht
 			PlannerName:             draftPlannerName,
 			PlannerModel:            nullableTextString(draftPlannerModel),
 			Plan:                    append(json.RawMessage(nil), draftPlan...),
+			SelectionDigest:         selectionDigest,
 			DefaultRuntimeID:        nullableUUIDString(mikaRuntimeID),
 			DefaultSkillIDs:         defaultSkillIDs,
 			CreatedAt:               draftCreatedAt.UTC().Format(time.RFC3339Nano),
@@ -797,7 +873,7 @@ func (h *Handler) GetProjectAutonomousControlCenter(w http.ResponseWriter, r *ht
 		rows, queryErr := h.DB.Query(r.Context(), `
 			SELECT
 				m.role, m.role_family, m.agent_id, a.name,
-				m.capabilities, m.responsibilities, m.reason, m.active, m.created_at,
+				m.capabilities, m.responsibilities, m.authority_boundary, m.reason, m.active, m.created_at,
 				active_task.id, active_issue.title, active_task.status
 			FROM autonomous_project_team_member m
 			JOIN agent a ON a.id = m.agent_id
@@ -823,11 +899,11 @@ func (h *Handler) GetProjectAutonomousControlCenter(w http.ResponseWriter, r *ht
 			var member AutonomousTeamMemberResponse
 			var agentID, taskID pgtype.UUID
 			var taskTitle, taskStatus pgtype.Text
-			var capabilities, responsibilities []byte
+			var capabilities, responsibilities, authorityBoundary []byte
 			var createdAt time.Time
 			if scanErr := rows.Scan(
 				&member.Role, &member.Family, &agentID, &member.AgentName,
-				&capabilities, &responsibilities, &member.Reason, &member.Active, &createdAt,
+				&capabilities, &responsibilities, &authorityBoundary, &member.Reason, &member.Active, &createdAt,
 				&taskID, &taskTitle, &taskStatus,
 			); scanErr != nil {
 				rows.Close()
@@ -837,6 +913,7 @@ func (h *Handler) GetProjectAutonomousControlCenter(w http.ResponseWriter, r *ht
 			member.AgentID = uuidToString(agentID)
 			member.Capabilities = append(json.RawMessage(nil), capabilities...)
 			member.Responsibilities = append(json.RawMessage(nil), responsibilities...)
+			member.AuthorityBoundary = append(json.RawMessage(nil), authorityBoundary...)
 			member.CurrentTaskID = nullableUUIDString(taskID)
 			member.CurrentTaskTitle = nullableTextString(taskTitle)
 			member.CurrentTaskStatus = nullableTextString(taskStatus)
@@ -885,11 +962,12 @@ func (h *Handler) GetProjectAutonomousControlCenter(w http.ResponseWriter, r *ht
 		projectPlan.Edges = []AutonomousProjectPlanEdgeResponse{}
 
 		nodeRows, queryErr := h.DB.Query(r.Context(), `
-			SELECT n.id, n.node_key, n.is_epic, n.parent_epic_key, n.kind, n.title, n.status, n.priority, n.risk_level,
+			SELECT n.id, n.node_key, n.is_epic, n.parent_epic_key, n.kind, n.title, n.description, n.status, n.priority, n.risk_level,
 			       n.required_role_family, n.assigned_role, n.assigned_agent_id,
 			       n.materialized_issue_id, n.attempt, n.max_attempts,
 			       n.blocked_category, n.blocked_reason, i.status, wr.state,
-			       n.acceptance_criteria, n.requirement_ids, n.updated_at
+			       n.acceptance_criteria, n.requirement_ids, n.required_capabilities,
+			       n.evidence_bundle, n.evidence_digest, n.human_review_required, n.updated_at
 			FROM autonomous_project_plan_node n
 			LEFT JOIN issue i ON i.id = n.materialized_issue_id
 			LEFT JOIN autonomous_workflow_run wr
@@ -908,13 +986,15 @@ func (h *Handler) GetProjectAutonomousControlCenter(w http.ResponseWriter, r *ht
 			var node AutonomousProjectPlanNodeResponse
 			var nodeID, agentID, issueID pgtype.UUID
 			var parentEpicKey, family, assignedRole, blockedCategory, blockedReason, issueStatus, workflowState pgtype.Text
-			var criteria, requirementIDs []byte
+			var criteria, requirementIDs, requiredCapabilities, evidenceBundleJSON []byte
+			var evidenceDigest pgtype.Text
 			var updatedAt time.Time
 			if err := nodeRows.Scan(
-				&nodeID, &node.Key, &node.IsEpic, &parentEpicKey, &node.Kind, &node.Title, &node.Status, &node.Priority, &node.Risk,
+				&nodeID, &node.Key, &node.IsEpic, &parentEpicKey, &node.Kind, &node.Title, &node.Description, &node.Status, &node.Priority, &node.Risk,
 				&family, &assignedRole, &agentID, &issueID, &node.Attempt, &node.MaxAttempts,
 				&blockedCategory, &blockedReason, &issueStatus, &workflowState,
-				&criteria, &requirementIDs, &updatedAt,
+				&criteria, &requirementIDs, &requiredCapabilities, &evidenceBundleJSON,
+				&evidenceDigest, &node.HumanReviewRequired, &updatedAt,
 			); err != nil {
 				nodeRows.Close()
 				writeError(w, http.StatusInternalServerError, "failed to decode autonomous project plan node")
@@ -932,6 +1012,22 @@ func (h *Handler) GetProjectAutonomousControlCenter(w http.ResponseWriter, r *ht
 			node.WorkflowState = nullableTextString(workflowState)
 			node.AcceptanceCriteria = append(json.RawMessage(nil), criteria...)
 			node.RequirementIDs = append(json.RawMessage(nil), requirementIDs...)
+			node.RequiredCapabilities = append(json.RawMessage(nil), requiredCapabilities...)
+			if len(evidenceBundleJSON) > 0 && string(evidenceBundleJSON) != "{}" {
+				node.EvidenceBundle = append(json.RawMessage(nil), evidenceBundleJSON...)
+				node.EvidenceDigest = nullableTextString(evidenceDigest)
+				var bundle projectorchestration.TaskEvidenceBundle
+				if err := json.Unmarshal(evidenceBundleJSON, &bundle); err != nil {
+					nodeRows.Close()
+					writeError(w, http.StatusInternalServerError, "failed to decode autonomous task evidence")
+					return
+				}
+				resp.DeliverableReviews[node.ID] = AutonomousDeliverableReviewResponse{
+					Status: node.Status, EvidenceDigest: evidenceDigest.String, RequiresHumanReview: node.HumanReviewRequired,
+					Risk: node.Risk, DiffFiles: len(bundle.DeveloperHandoff.ChangedFiles),
+					DiffLines: bundle.DeveloperHandoff.DiffLines, Evidence: append(json.RawMessage(nil), evidenceBundleJSON...),
+				}
+			}
 			node.UpdatedAt = updatedAt.UTC().Format(time.RFC3339Nano)
 			projectPlan.Nodes = append(projectPlan.Nodes, node)
 		}
@@ -2378,7 +2474,8 @@ func (h *Handler) ConfirmProjectAutonomousTeam(w http.ResponseWriter, r *http.Re
 	}
 
 	var req struct {
-		Assignments []struct {
+		SelectionDigest string `json:"selection_digest"`
+		Assignments     []struct {
 			Role      string   `json:"role"`
 			RuntimeID string   `json:"runtime_id"`
 			Model     string   `json:"model"`
@@ -2388,6 +2485,10 @@ func (h *Handler) ConfirmProjectAutonomousTeam(w http.ResponseWriter, r *http.Re
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid autonomous team configuration")
+		return
+	}
+	if len(req.SelectionDigest) != 64 {
+		writeError(w, http.StatusBadRequest, "selection_digest is required")
 		return
 	}
 
@@ -2558,13 +2659,14 @@ func (h *Handler) ConfirmProjectAutonomousTeam(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusNotFound, "project not found")
 		return
 	}
+	var lockedPlan []byte
 	var lockedStatus string
 	if err := tx.QueryRow(r.Context(), `
-		SELECT status
+		SELECT plan, status
 		FROM autonomous_project_team_draft
 		WHERE workspace_id = $1 AND project_id = $2
 		FOR UPDATE
-	`, workspaceID, projectID).Scan(&lockedStatus); err != nil {
+	`, workspaceID, projectID).Scan(&lockedPlan, &lockedStatus); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "autonomous team draft not found")
 		} else {
@@ -2574,6 +2676,19 @@ func (h *Handler) ConfirmProjectAutonomousTeam(w http.ResponseWriter, r *http.Re
 	}
 	if lockedStatus != "awaiting_configuration" {
 		writeError(w, http.StatusConflict, "autonomous team draft is not awaiting configuration")
+		return
+	}
+	if string(lockedPlan) != string(draftPlan) {
+		writeError(w, http.StatusConflict, "autonomous team draft changed; refresh and try again")
+		return
+	}
+	var currentDigest string
+	if err := tx.QueryRow(r.Context(), `SELECT autonomous_project_team_selection_digest($1)`, projectID).Scan(&currentDigest); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to calculate autonomous team selection digest")
+		return
+	}
+	if req.SelectionDigest != currentDigest {
+		writeError(w, http.StatusConflict, "autonomous team draft changed; refresh and try again")
 		return
 	}
 	tag, err := tx.Exec(r.Context(), `
@@ -2680,6 +2795,23 @@ func (h *Handler) StartProjectAutonomousPlanning(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusNotFound, "project not found")
 		return
 	}
+	scopingLockKey := "project-autonomous-scoping:" + uuidToString(workspaceID) + ":" + uuidToString(projectID)
+	if _, err := tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", scopingLockKey); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to lock project scoping state")
+		return
+	}
+	var scopingStatus string
+	if err := tx.QueryRow(r.Context(), `
+		SELECT status FROM autonomous_project_scoping_state
+		WHERE workspace_id=$1 AND project_id=$2
+	`, workspaceID, projectID).Scan(&scopingStatus); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusInternalServerError, "failed to check project scoping status")
+		return
+	}
+	if scopingStatus == "processing" {
+		writeErrorCode(w, http.StatusConflict, "project_scoping_processing", "wait for the Project Manager to finish the current scope turn before starting planning")
+		return
+	}
 	var specificationApproved bool
 	if err := tx.QueryRow(r.Context(), `
 		SELECT COALESCE((
@@ -2690,6 +2822,39 @@ func (h *Handler) StartProjectAutonomousPlanning(w http.ResponseWriter, r *http.
 	`, workspaceID, projectID).Scan(&specificationApproved); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to verify project specification approval")
 		return
+	}
+	if !specificationApproved && req.ApprovedProjectDescription != "" {
+		lockKey := "autonomous-project-specification:" + uuidToString(workspaceID) + ":" + uuidToString(projectID)
+		if _, err := tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", lockKey); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to lock project specification")
+			return
+		}
+		if err := tx.QueryRow(r.Context(), `
+			SELECT COALESCE((
+				SELECT autonomous_project_specification_approved(h.specification_revision_id)
+				FROM autonomous_project_specification_head h
+				WHERE h.workspace_id=$1 AND h.project_id=$2
+			), FALSE)
+		`, workspaceID, projectID).Scan(&specificationApproved); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to verify project specification approval")
+			return
+		}
+		if !specificationApproved {
+			var hasScopingDraft bool
+			if err := tx.QueryRow(r.Context(), `
+				SELECT EXISTS (
+					SELECT 1 FROM autonomous_project_scoping_state
+					WHERE workspace_id=$1 AND project_id=$2 AND draft_spec <> '{}'::jsonb
+				)
+			`, workspaceID, projectID).Scan(&hasScopingDraft); err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to check project scoping draft")
+				return
+			}
+			if hasScopingDraft {
+				writeError(w, http.StatusConflict, "approve the conversational project scoping draft before starting planning")
+				return
+			}
+		}
 	}
 	if !specificationApproved && req.ApprovedProjectDescription != "" {
 		var title, currentDescription string
@@ -2704,11 +2869,6 @@ func (h *Handler) StartProjectAutonomousPlanning(w http.ResponseWriter, r *http.
 		}
 		if currentDescription == "" || req.ApprovedProjectDescription != currentDescription {
 			writeErrorCode(w, http.StatusConflict, "project_scope_changed", "project description changed; review the current scope before starting planning")
-			return
-		}
-		lockKey := "autonomous-project-specification:" + uuidToString(workspaceID) + ":" + uuidToString(projectID)
-		if _, err := tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", lockKey); err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to lock project specification")
 			return
 		}
 		var hasSpecificationHistory bool
@@ -3336,11 +3496,24 @@ func (h *Handler) ApproveProjectAutonomousPlan(w http.ResponseWriter, r *http.Re
 		r.Context(), tx, workspaceID, projectID, req.PlanDigest, uuidToString(userID),
 	)
 	if err != nil {
+		if errors.Is(err, projectorchestration.ErrStaleDocumentPlanBase) {
+			writeError(w, http.StatusConflict, "document plan changed while awaiting approval; refresh and stage a new revision")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to approve autonomous project plan")
 		return
 	}
 	if !approved {
 		writeError(w, http.StatusConflict, "plan changed or is no longer awaiting this digest")
+		return
+	}
+	if err := adoptApprovedPlanDocSyncBaselineTx(r.Context(), tx, workspaceID, projectID, req.PlanDigest); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to adopt approved task document baseline")
+		return
+	}
+	if err := projectorchestration.EnqueueCanonicalDocRenderTx(r.Context(), tx, workspaceID, projectID,
+		"plan-approved:"+req.PlanDigest, map[string]any{"plan_digest": req.PlanDigest}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to queue canonical project documents")
 		return
 	}
 	if err := tx.Commit(r.Context()); err != nil {
@@ -3694,6 +3867,11 @@ func (h *Handler) ApproveProjectSpecification(w http.ResponseWriter, r *http.Req
 		return
 	}
 	defer func() { _ = tx.Rollback(r.Context()) }()
+	lockKey := "autonomous-project-specification:" + uuidToString(workspaceID) + ":" + uuidToString(projectID)
+	if _, err := tx.Exec(r.Context(), `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, lockKey); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to lock project specification")
+		return
+	}
 	target, state, eligible, err := loadProjectSpecificationApprovalTargetTx(r.Context(), tx, workspaceID, projectID, changeRequestID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -3739,6 +3917,15 @@ func (h *Handler) ApproveProjectSpecification(w http.ResponseWriter, r *http.Req
 		SourceEndpoint: "/api/projects/:id/autonomous/spec/approve", Origin: "local",
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to record specification approval")
+		return
+	}
+	if err := adoptApprovedSpecificationDocSyncBaselineTx(r.Context(), tx, workspaceID, projectID, changeRequestID, target.revision); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to adopt approved specification document baseline")
+		return
+	}
+	if err := projectorchestration.EnqueueCanonicalDocRenderTx(r.Context(), tx, workspaceID, projectID,
+		"spec-approved:"+target.digest, map[string]any{"specification_digest": target.digest, "revision": target.revision}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to queue canonical project documents")
 		return
 	}
 	if err := tx.Commit(r.Context()); err != nil {
@@ -3858,5 +4045,779 @@ func (h *Handler) RejectProjectSpecification(w http.ResponseWriter, r *http.Requ
 		"rejected": true, "change_request_id": uuidToString(changeRequestID),
 		"specification_revision_id": uuidToString(target.revisionID),
 		"specification_revision":    target.revision, "specification_digest": target.digest,
+	})
+}
+
+func (h *Handler) UpdateProjectAutonomousTeamDraft(w http.ResponseWriter, r *http.Request) {
+	projectID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "project id")
+	if !ok {
+		return
+	}
+	workspaceID, ok := parseUUIDOrBadRequest(w, h.resolveWorkspaceID(r), "workspace id")
+	if !ok {
+		return
+	}
+	userUUID, ok := h.requireAutonomousControlAdmin(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	if _, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{ID: projectID, WorkspaceID: workspaceID}); err != nil {
+		writeError(w, http.StatusNotFound, "project not found")
+		return
+	}
+	var req struct {
+		Plan teamprovision.Plan `json:"plan"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid autonomous team draft")
+		return
+	}
+	if err := teamprovision.ValidatePlan(req.Plan); err != nil {
+		writeError(w, http.StatusBadRequest, "team requires a project manager, an engineering role, and an independent verification role")
+		return
+	}
+	planJSON, err := json.Marshal(req.Plan)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid autonomous team draft")
+		return
+	}
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update autonomous team draft")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	if err := requireAutonomousControlAdminTx(r.Context(), tx, workspaceID, userUUID); err != nil {
+		writeError(w, http.StatusForbidden, "workspace owner or admin required")
+		return
+	}
+	if err := requireAutonomousProjectScopeTx(r.Context(), tx, workspaceID, projectID); err != nil {
+		writeError(w, http.StatusNotFound, "project not found")
+		return
+	}
+	var status string
+	if err := tx.QueryRow(r.Context(), `
+		SELECT status FROM autonomous_project_team_draft
+		WHERE workspace_id = $1 AND project_id = $2 FOR UPDATE
+	`, workspaceID, projectID).Scan(&status); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "autonomous team draft not found")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to lock autonomous team draft")
+		}
+		return
+	}
+	if status != "awaiting_configuration" {
+		writeError(w, http.StatusConflict, "autonomous team draft is no longer editable")
+		return
+	}
+	if _, err := tx.Exec(r.Context(), `
+		UPDATE autonomous_project_team_draft
+		SET plan = $3, selections = '{}'::jsonb, updated_at = now()
+		WHERE workspace_id = $1 AND project_id = $2 AND status = 'awaiting_configuration'
+	`, workspaceID, projectID, planJSON); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to save autonomous team draft")
+		return
+	}
+	var digest string
+	if err := tx.QueryRow(r.Context(), `SELECT autonomous_project_team_selection_digest($1)`, projectID).Scan(&digest); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to calculate autonomous team selection digest")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to commit autonomous team draft")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"plan": req.Plan, "selection_digest": digest})
+}
+
+func (h *Handler) UpdateProjectAutonomousPlanDraft(w http.ResponseWriter, r *http.Request) {
+	projectID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "project id")
+	if !ok {
+		return
+	}
+	workspaceID, ok := parseUUIDOrBadRequest(w, h.resolveWorkspaceID(r), "workspace id")
+	if !ok {
+		return
+	}
+	userUUID, ok := h.requireAutonomousControlAdmin(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	if _, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{ID: projectID, WorkspaceID: workspaceID}); err != nil {
+		writeError(w, http.StatusNotFound, "project not found")
+		return
+	}
+	var req struct {
+		PlanDigest string                          `json:"plan_digest"`
+		Nodes      []projectorchestration.NodeSpec `json:"nodes"`
+		Edges      []projectorchestration.EdgeSpec `json:"edges"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&req); err != nil || len(req.PlanDigest) != 64 {
+		writeError(w, http.StatusBadRequest, "plan_digest, nodes, and edges are required")
+		return
+	}
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update autonomous project plan")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	if err := requireAutonomousControlAdminTx(r.Context(), tx, workspaceID, userUUID); err != nil {
+		writeError(w, http.StatusForbidden, "workspace owner or admin required")
+		return
+	}
+	if err := requireAutonomousProjectScopeTx(r.Context(), tx, workspaceID, projectID); err != nil {
+		writeError(w, http.StatusNotFound, "project not found")
+		return
+	}
+	var planID pgtype.UUID
+	var revision int64
+	var goal, status, currentDigest string
+	var specificationJSON, policyJSON []byte
+	var specRevisionID pgtype.UUID
+	var approvedAt pgtype.Timestamptz
+	err = tx.QueryRow(r.Context(), `
+		SELECT id, revision, goal, status, plan_digest, specification, policy,
+		       specification_revision_id, approved_at
+		FROM autonomous_project_plan
+		WHERE workspace_id = $1 AND project_id = $2
+		ORDER BY revision DESC LIMIT 1 FOR UPDATE
+	`, workspaceID, projectID).Scan(
+		&planID, &revision, &goal, &status, &currentDigest, &specificationJSON,
+		&policyJSON, &specRevisionID, &approvedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "autonomous project plan not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to lock autonomous project plan")
+		return
+	}
+	if status != "awaiting_approval" || approvedAt.Valid {
+		writeError(w, http.StatusConflict, "autonomous project plan is no longer editable")
+		return
+	}
+	var canonicalDigest string
+	if err := tx.QueryRow(r.Context(), `SELECT autonomous_project_plan_digest($1)`, planID).Scan(&canonicalDigest); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to calculate current plan digest")
+		return
+	}
+	if req.PlanDigest != currentDigest || currentDigest != canonicalDigest {
+		writeError(w, http.StatusConflict, "autonomous project plan changed; refresh and try again")
+		return
+	}
+	var spec projectorchestration.Specification
+	var policy projectorchestration.Policy
+	if err := json.Unmarshal(specificationJSON, &spec); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to decode autonomous project specification")
+		return
+	}
+	if err := json.Unmarshal(policyJSON, &policy); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to decode autonomous project policy")
+		return
+	}
+	plan := projectorchestration.Plan{
+		Version: projectorchestration.CurrentPlanVersion, Goal: goal, Specification: spec,
+		Policy: policy, Nodes: req.Nodes, Edges: req.Edges,
+		SpecificationRevisionID: uuidToString(specRevisionID),
+	}
+	if err := projectorchestration.ValidatePlan(plan, projectorchestration.DefaultMaxNodes); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid autonomous project plan")
+		return
+	}
+	if err := projectorchestration.ValidateRequirementCoverage(plan); err != nil {
+		writeError(w, http.StatusBadRequest, "plan must cover each requirement with implementation and verification tasks")
+		return
+	}
+	var hasMaterializedNodes bool
+	if err := tx.QueryRow(r.Context(), `
+		SELECT EXISTS (
+			SELECT 1 FROM autonomous_project_plan_node
+			WHERE plan_id = $1 AND (status <> 'pending' OR materialized_issue_id IS NOT NULL)
+		)
+	`, planID).Scan(&hasMaterializedNodes); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to verify autonomous project plan is still a draft")
+		return
+	}
+	if hasMaterializedNodes {
+		writeError(w, http.StatusConflict, "autonomous project plan contains started or materialized tasks")
+		return
+	}
+	if _, err := tx.Exec(r.Context(), `DELETE FROM autonomous_project_plan_edge WHERE plan_id = $1`, planID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to replace autonomous project dependencies")
+		return
+	}
+	if _, err := tx.Exec(r.Context(), `DELETE FROM autonomous_project_plan_node WHERE plan_id = $1`, planID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to replace autonomous project tasks")
+		return
+	}
+	for _, node := range plan.Nodes {
+		capabilities, _ := json.Marshal(node.RequiredCapabilities)
+		criteria, _ := json.Marshal(node.AcceptanceCriteria)
+		requirementIDs, _ := json.Marshal(node.RequirementIDs)
+		maxAttempts := node.MaxAttempts
+		if maxAttempts <= 0 {
+			maxAttempts = 3
+		}
+		if _, err := tx.Exec(r.Context(), `
+			INSERT INTO autonomous_project_plan_node (
+				plan_id, workspace_id, project_id, node_key, is_epic, parent_epic_key,
+				kind, title, description, priority, required_role_family,
+				required_capabilities, acceptance_criteria, requirement_ids, risk_level, max_attempts
+			) VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7,$8,$9,$10,NULLIF($11,''),$12,$13,$14,$15,$16)
+		`, planID, workspaceID, projectID, node.Key, node.IsEpic, node.ParentEpicKey,
+			string(node.Kind), node.Title, node.Description, node.Priority, node.RequiredRoleFamily,
+			capabilities, criteria, requirementIDs, string(node.Risk), maxAttempts); err != nil {
+			writeError(w, http.StatusBadRequest, "failed to save autonomous project task")
+			return
+		}
+	}
+	for _, edge := range plan.Edges {
+		if _, err := tx.Exec(r.Context(), `
+			INSERT INTO autonomous_project_plan_edge (
+				plan_id, workspace_id, project_id, from_node_key, to_node_key,
+				dependency_type, required_artifact_type
+			) VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7,''))
+		`, planID, workspaceID, projectID, edge.From, edge.To, string(edge.Type), edge.RequiredArtifactType); err != nil {
+			writeError(w, http.StatusBadRequest, "failed to save autonomous project dependencies")
+			return
+		}
+	}
+	var newDigest string
+	if err := tx.QueryRow(r.Context(), `
+		UPDATE autonomous_project_plan
+		SET plan_digest = autonomous_project_plan_digest(id), updated_at = now()
+		WHERE id = $1
+		RETURNING plan_digest
+	`, planID).Scan(&newDigest); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update autonomous project plan digest")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to commit autonomous project plan draft")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"updated": true, "plan_digest": newDigest, "revision": revision})
+}
+
+func (h *Handler) ApproveProjectAutonomousDeliverable(w http.ResponseWriter, r *http.Request) {
+	h.decideProjectAutonomousDeliverable(w, r, true)
+}
+
+func (h *Handler) RejectProjectAutonomousDeliverable(w http.ResponseWriter, r *http.Request) {
+	h.decideProjectAutonomousDeliverable(w, r, false)
+}
+
+func (h *Handler) decideProjectAutonomousDeliverable(w http.ResponseWriter, r *http.Request, approve bool) {
+	projectID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "project id")
+	if !ok {
+		return
+	}
+	workspaceID, ok := parseUUIDOrBadRequest(w, h.resolveWorkspaceID(r), "workspace id")
+	if !ok {
+		return
+	}
+	userUUID, ok := h.requireAutonomousControlAdmin(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	nodeID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "nodeId"), "node id")
+	if !ok {
+		return
+	}
+	var req struct {
+		EvidenceDigest string `json:"evidence_digest"`
+		Rationale      string `json:"rationale"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.EvidenceDigest) != 64 {
+		writeError(w, http.StatusBadRequest, "evidence_digest is required")
+		return
+	}
+	decision := "approved"
+	endpoint := "/api/projects/:id/autonomous/nodes/:nodeId/approve-deliverable"
+	rationale := "Approved the verified task deliverable"
+	if !approve {
+		decision, endpoint = "rejected", "/api/projects/:id/autonomous/nodes/:nodeId/reject-deliverable"
+		rationale = strings.TrimSpace(req.Rationale)
+		if rationale == "" {
+			writeError(w, http.StatusBadRequest, "rejection rationale is required")
+			return
+		}
+	}
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to record deliverable decision")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	if err := requireAutonomousControlAdminTx(r.Context(), tx, workspaceID, userUUID); err != nil {
+		writeError(w, http.StatusForbidden, "workspace owner or admin required")
+		return
+	}
+	if err := requireAutonomousProjectScopeTx(r.Context(), tx, workspaceID, projectID); err != nil {
+		writeError(w, http.StatusNotFound, "project not found")
+		return
+	}
+	var nodeStatus string
+	var storedDigest string
+	var requiresHumanReview bool
+	var planRevision int64
+	err = tx.QueryRow(r.Context(), `
+		SELECT n.status, n.evidence_digest, n.human_review_required, p.revision
+		FROM autonomous_project_plan_node n
+		JOIN autonomous_project_plan p ON p.id = n.plan_id
+		WHERE n.id = $1 AND n.workspace_id = $2 AND n.project_id = $3
+		FOR UPDATE OF n
+	`, nodeID, workspaceID, projectID).Scan(&nodeStatus, &storedDigest, &requiresHumanReview, &planRevision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "deliverable review not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load deliverable review")
+		return
+	}
+	var canonicalDigest string
+	if err := tx.QueryRow(r.Context(), `SELECT autonomous_project_node_evidence_digest($1)`, nodeID).Scan(&canonicalDigest); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to verify deliverable evidence")
+		return
+	}
+	if !requiresHumanReview || nodeStatus != "awaiting_human_review" ||
+		storedDigest == "" || storedDigest != canonicalDigest || req.EvidenceDigest != canonicalDigest {
+		writeError(w, http.StatusConflict, "deliverable evidence changed or is no longer awaiting review")
+		return
+	}
+	if err := projectorchestration.RecordApprovalTx(r.Context(), tx, projectorchestration.ApprovalEvent{
+		WorkspaceID: workspaceID, ProjectID: projectID,
+		IdempotencyKey: "task-deliverable:" + uuidToString(nodeID) + ":" + canonicalDigest + ":" + decision,
+		SubjectType:    "task_deliverable", SubjectID: uuidToString(nodeID),
+		SubjectRevision: pgtype.Int8{Int64: planRevision, Valid: true}, SubjectDigest: canonicalDigest,
+		Decision: decision, ActorType: "human", ActorID: userUUID, ActorDisplay: uuidToString(userUUID),
+		Rationale: rationale, SourceEndpoint: endpoint, Origin: "local",
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to record deliverable approval decision")
+		return
+	}
+	if approve {
+		_, err = tx.Exec(r.Context(), `
+			UPDATE autonomous_project_plan_node SET status = 'ready', ready_at = now(), updated_at = now()
+			WHERE id = $1 AND status = 'awaiting_human_review'
+		`, nodeID)
+	} else {
+		_, err = tx.Exec(r.Context(), `
+			UPDATE autonomous_project_plan_node
+			SET status = 'running', blocked_reason = $2, evidence_bundle = '{}'::jsonb,
+			    evidence_digest = NULL, updated_at = now()
+			WHERE id = $1 AND status = 'awaiting_human_review'
+		`, nodeID, rationale)
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to apply deliverable decision")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to commit deliverable decision")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"decision": decision, "node_id": uuidToString(nodeID), "evidence_digest": canonicalDigest})
+}
+
+type projectScopingTurnRequest struct {
+	Message       string                                     `json:"message"`
+	Specification *projectorchestration.ProjectSpecification `json:"specification,omitempty"`
+}
+
+type approveProjectAutonomousScopingRequest struct {
+	Specification projectorchestration.ProjectSpecification `json:"specification"`
+}
+
+type approveProjectAutonomousScopingResponse struct {
+	Approved                bool   `json:"approved"`
+	SpecificationRevisionID string `json:"specification_revision_id"`
+	SpecificationRevision   int64  `json:"specification_revision"`
+	SpecificationDigest     string `json:"specification_digest"`
+}
+
+func canonicalScopingSpecification(spec projectorchestration.ProjectSpecification) ([]byte, error) {
+	canonical := spec
+	canonical.Personas = canonicalEmptyStrings(spec.Personas)
+	canonical.ScopeIn = canonicalEmptyStrings(spec.ScopeIn)
+	canonical.Requirements = canonicalEmptyRequirements(spec.Requirements)
+	canonical.NonFunctionalRequirements = canonicalEmptyStrings(spec.NonFunctionalRequirements)
+	canonical.Constraints = canonicalEmptyStrings(spec.Constraints)
+	canonical.NonGoals = canonicalEmptyStrings(spec.NonGoals)
+	canonical.DeferredFeatures = canonicalEmptyStrings(spec.DeferredFeatures)
+	canonical.DefinitionOfDone = canonicalEmptyStrings(spec.DefinitionOfDone)
+	canonical.AcceptanceExpectations = canonicalEmptyStrings(spec.AcceptanceExpectations)
+	canonical.ArchitectureContract.TargetPlatforms = canonicalEmptyStrings(canonical.ArchitectureContract.TargetPlatforms)
+	canonical.ArchitectureContract.TechnologyStack = canonicalEmptyStrings(canonical.ArchitectureContract.TechnologyStack)
+	canonical.ArchitectureContract.DirectoryStructure = canonicalEmptyStrings(canonical.ArchitectureContract.DirectoryStructure)
+	canonical.ArchitectureContract.ForbiddenDeps = canonicalEmptyStrings(canonical.ArchitectureContract.ForbiddenDeps)
+	canonical.ArchitectureContract.ActiveADRs = canonicalEmptyStrings(canonical.ArchitectureContract.ActiveADRs)
+	return json.Marshal(canonical)
+}
+
+func canonicalEmptyStrings(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	return values
+}
+
+func canonicalEmptyRequirements(values []projectorchestration.SpecificationRequirement) []projectorchestration.SpecificationRequirement {
+	if len(values) == 0 {
+		return nil
+	}
+	return values
+}
+
+// ApproveProjectAutonomousScoping activates only the exact ready draft that
+// the workspace owner or admin reviewed in the project control center.
+func (h *Handler) ApproveProjectAutonomousScoping(w http.ResponseWriter, r *http.Request) {
+	projectID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "project id")
+	if !ok {
+		return
+	}
+	workspaceID, ok := parseUUIDOrBadRequest(w, h.resolveWorkspaceID(r), "workspace id")
+	if !ok {
+		return
+	}
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	userUUID, ok := parseUUIDOrBadRequest(w, userID, "user id")
+	if !ok {
+		return
+	}
+	var req approveProjectAutonomousScopingRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid scoping approval request")
+		return
+	}
+	if err := projectorchestration.ValidateProjectSpecification(req.Specification); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	assessment := projectorchestration.AssessScoping(req.Specification)
+	if !assessment.Ready {
+		writeError(w, http.StatusBadRequest, "project specification is not ready for approval")
+		return
+	}
+	requestJSON, err := canonicalScopingSpecification(req.Specification)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid project specification")
+		return
+	}
+	specJSON, err := json.Marshal(req.Specification)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid project specification")
+		return
+	}
+
+	tx, ok := beginProjectSpecificationApprovalTx(w, r, h, workspaceID, projectID, userUUID)
+	if !ok {
+		return
+	}
+	defer func() { _ = tx.Rollback(r.Context()) }()
+	lockKey := "autonomous-project-specification:" + uuidToString(workspaceID) + ":" + uuidToString(projectID)
+	if _, err := tx.Exec(r.Context(), `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, lockKey); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to lock project specification")
+		return
+	}
+	var storedJSON []byte
+	var turnCount int
+	var state string
+	if err := tx.QueryRow(r.Context(), `
+		SELECT draft_spec,turn_count,status
+		FROM autonomous_project_scoping_state
+		WHERE workspace_id=$1 AND project_id=$2
+		FOR UPDATE
+	`, workspaceID, projectID).Scan(&storedJSON, &turnCount, &state); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusConflict, "project has no scoping draft awaiting approval")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to load project scoping draft")
+		}
+		return
+	}
+	if state != "ready_for_approval" && state != "approved" {
+		writeError(w, http.StatusConflict, "project scoping draft is not awaiting approval")
+		return
+	}
+	var storedSpec projectorchestration.ProjectSpecification
+	if err := json.Unmarshal(storedJSON, &storedSpec); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to decode project scoping draft")
+		return
+	}
+	storedCanonical, err := canonicalScopingSpecification(storedSpec)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to canonicalize project scoping draft")
+		return
+	}
+	if !bytes.Equal(requestJSON, storedCanonical) {
+		writeError(w, http.StatusConflict, "project scoping draft changed; review the current draft")
+		return
+	}
+	if state == "approved" {
+		var revisionID pgtype.UUID
+		var revision int64
+		var digest string
+		var approved bool
+		err := tx.QueryRow(r.Context(), `
+			SELECT r.id,r.revision,autonomous_project_specification_digest(r.id),
+			       autonomous_project_specification_approved(r.id)
+			FROM autonomous_project_specification_head h
+			JOIN autonomous_project_specification_revision r
+			  ON r.id=h.specification_revision_id AND r.workspace_id=h.workspace_id AND r.project_id=h.project_id
+			WHERE h.workspace_id=$1 AND h.project_id=$2 AND r.goal=$3 AND r.specification=$4::jsonb
+			FOR UPDATE OF h
+		`, workspaceID, projectID, req.Specification.Goal, specJSON).Scan(&revisionID, &revision, &digest, &approved)
+		if err != nil || !approved {
+			writeError(w, http.StatusConflict, "project scoping draft no longer matches the approved specification")
+			return
+		}
+		if err := tx.Commit(r.Context()); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to confirm project specification approval")
+			return
+		}
+		writeJSON(w, http.StatusOK, approveProjectAutonomousScopingResponse{
+			Approved: true, SpecificationRevisionID: uuidToString(revisionID),
+			SpecificationRevision: revision, SpecificationDigest: digest,
+		})
+		return
+	}
+	var existingHead pgtype.UUID
+	if err := tx.QueryRow(r.Context(), `
+		SELECT specification_revision_id FROM autonomous_project_specification_head
+		WHERE workspace_id=$1 AND project_id=$2
+		FOR UPDATE
+	`, workspaceID, projectID).Scan(&existingHead); err == nil {
+		writeError(w, http.StatusConflict, "project already has an approved specification; submit a change proposal")
+		return
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusInternalServerError, "failed to check current project specification")
+		return
+	}
+
+	var revision int64
+	if err := tx.QueryRow(r.Context(), `
+		SELECT COALESCE(MAX(revision),0)+1
+		FROM autonomous_project_specification_revision
+		WHERE workspace_id=$1 AND project_id=$2
+	`, workspaceID, projectID).Scan(&revision); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to allocate project specification revision")
+		return
+	}
+	sourceRef := fmt.Sprintf("scoping-turn:%d", turnCount)
+	var revisionID pgtype.UUID
+	if err := tx.QueryRow(r.Context(), `
+		INSERT INTO autonomous_project_specification_revision (
+			workspace_id,project_id,revision,source_kind,source_ref,goal,specification
+		) VALUES ($1,$2,$3,'project_bootstrap',$4,$5,$6)
+		RETURNING id
+	`, workspaceID, projectID, revision, sourceRef, req.Specification.Goal, specJSON).Scan(&revisionID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create approved project specification revision")
+		return
+	}
+	var digest string
+	if err := tx.QueryRow(r.Context(), `SELECT autonomous_project_specification_digest($1)`, revisionID).Scan(&digest); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to calculate project specification digest")
+		return
+	}
+	if err := projectorchestration.RecordApprovalTx(r.Context(), tx, projectorchestration.ApprovalEvent{
+		WorkspaceID: workspaceID, ProjectID: projectID,
+		IdempotencyKey: fmt.Sprintf("project-scoping-approve:%d", turnCount),
+		SubjectType:    "specification_revision", SubjectID: uuidToString(revisionID),
+		SubjectRevision: pgtype.Int8{Int64: revision, Valid: true}, SubjectDigest: digest,
+		Decision: "approved", ActorType: "human", ActorID: userUUID, ActorDisplay: uuidToString(userUUID),
+		Rationale:      "Approved the exact reviewed project scoping draft",
+		SourceEndpoint: "/api/projects/:id/autonomous/scoping/approve", Origin: "local",
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to record project specification approval")
+		return
+	}
+	if _, err := tx.Exec(r.Context(), `
+		INSERT INTO autonomous_project_specification_head(workspace_id,project_id,specification_revision_id,revision)
+		VALUES($1,$2,$3,$4)
+		ON CONFLICT(workspace_id,project_id) DO UPDATE SET
+			specification_revision_id=EXCLUDED.specification_revision_id,
+			revision=EXCLUDED.revision,updated_at=now()
+	`, workspaceID, projectID, revisionID, revision); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to activate project specification")
+		return
+	}
+	if _, err := tx.Exec(r.Context(), `
+		UPDATE autonomous_project_scoping_state
+		SET status='approved',updated_at=now()
+		WHERE workspace_id=$1 AND project_id=$2 AND status='ready_for_approval'
+	`, workspaceID, projectID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to mark project scoping draft approved")
+		return
+	}
+	if err := projectorchestration.EnqueueCanonicalDocRenderTx(r.Context(), tx, workspaceID, projectID,
+		"scoping-spec-approved:"+digest, map[string]any{"specification_digest": digest, "revision": revision}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to queue canonical project documents")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to commit project specification approval")
+		return
+	}
+	writeJSON(w, http.StatusOK, approveProjectAutonomousScopingResponse{
+		Approved: true, SpecificationRevisionID: uuidToString(revisionID),
+		SpecificationRevision: revision, SpecificationDigest: digest,
+	})
+}
+
+func (h *Handler) SubmitProjectAutonomousScopingTurn(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	projectID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "project id")
+	if !ok {
+		return
+	}
+	workspaceID, ok := parseUUIDOrBadRequest(w, h.resolveWorkspaceID(r), "workspace id")
+	if !ok {
+		return
+	}
+	if _, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{ID: projectID, WorkspaceID: workspaceID}); err != nil {
+		writeError(w, http.StatusNotFound, "project not found")
+		return
+	}
+	var req projectScopingTurnRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil || strings.TrimSpace(req.Message) == "" {
+		writeError(w, http.StatusBadRequest, "scoping turn requires a message")
+		return
+	}
+	var specification projectorchestration.ProjectSpecification
+	if req.Specification != nil {
+		specification = *req.Specification
+	} else {
+		var raw []byte
+		err := h.DB.QueryRow(r.Context(), `
+			SELECT draft_spec FROM autonomous_project_scoping_state
+			WHERE workspace_id = $1 AND project_id = $2
+		`, workspaceID, projectID).Scan(&raw)
+		if err == nil {
+			if err := json.Unmarshal(raw, &specification); err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to decode autonomous project scoping state")
+				return
+			}
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusInternalServerError, "failed to load autonomous project scoping state")
+			return
+		}
+		if strings.TrimSpace(specification.Goal) == "" {
+			specification.Goal = strings.TrimSpace(req.Message)
+		}
+	}
+	if h.ProjectLeaderSession == nil || h.TaskService == nil {
+		writeError(w, http.StatusServiceUnavailable, "project leader scoping is unavailable")
+		return
+	}
+	session, agent, err := h.ProjectLeaderSession(r.Context(), workspaceID, projectID, parseUUID(userID))
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "failed to open project leader session")
+		return
+	}
+	assessment := projectorchestration.AssessScoping(specification)
+	specJSON, err := json.Marshal(specification)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid project specification")
+		return
+	}
+	missingJSON, _ := json.Marshal(assessment.MissingDimensions)
+	questionsJSON, _ := json.Marshal(assessment.Questions)
+	if h.TxStarter == nil {
+		writeError(w, http.StatusServiceUnavailable, "project scoping transactions are unavailable")
+		return
+	}
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to start autonomous project scoping turn")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	lockKey := "project-autonomous-scoping:" + uuidToString(workspaceID) + ":" + uuidToString(projectID)
+	if _, err := tx.Exec(r.Context(), `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, lockKey); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to lock autonomous project scoping turn")
+		return
+	}
+	var turnCount int
+	err = tx.QueryRow(r.Context(), `
+		INSERT INTO autonomous_project_scoping_state (
+			workspace_id, project_id, readiness_score, missing_dimensions,
+			turn_count, draft_spec, questions, status, pending_task_id, updated_at
+		)
+		VALUES ($1, $2, $3, $4, 1, $5, $6, 'processing', NULL, now())
+		ON CONFLICT (workspace_id, project_id) DO UPDATE
+		SET readiness_score = EXCLUDED.readiness_score,
+		    missing_dimensions = EXCLUDED.missing_dimensions,
+		    turn_count = autonomous_project_scoping_state.turn_count + 1,
+		    draft_spec = EXCLUDED.draft_spec,
+		    questions = EXCLUDED.questions,
+		    status = EXCLUDED.status,
+		    pending_task_id = EXCLUDED.pending_task_id,
+		    updated_at = now()
+		RETURNING turn_count
+	`, workspaceID, projectID, assessment.ReadinessScore, missingJSON, specJSON, questionsJSON).Scan(&turnCount)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to start autonomous project scoping turn")
+		return
+	}
+	// Keep the project lock through enqueue and task linking so a fast completion
+	// waits until its pending task ID is durable.
+	sent, err := h.TaskService.SendDirectChatMessage(
+		r.Context(), session, agent, parseUUID(userID), strings.TrimSpace(req.Message), nil,
+		"member", parseUUID(userID),
+	)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "failed to send scoping turn to project leader")
+		return
+	}
+	_, err = tx.Exec(r.Context(), `
+		UPDATE autonomous_project_scoping_state SET pending_task_id=$3,updated_at=now()
+		WHERE workspace_id=$1 AND project_id=$2 AND status='processing'
+	`, workspaceID, projectID, sent.Task.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to link autonomous project scoping task")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to save autonomous project scoping task")
+		return
+	}
+	var status string
+	var pendingTaskID pgtype.UUID
+	var persistedSpecJSON, persistedMissingJSON, persistedQuestionsJSON []byte
+	var readinessScore, persistedTurnCount int
+	if err := h.DB.QueryRow(r.Context(), `
+		SELECT status,pending_task_id,draft_spec,readiness_score,missing_dimensions,questions,turn_count
+		FROM autonomous_project_scoping_state
+		WHERE workspace_id=$1 AND project_id=$2
+	`, workspaceID, projectID).Scan(&status, &pendingTaskID, &persistedSpecJSON, &readinessScore,
+		&persistedMissingJSON, &persistedQuestionsJSON, &persistedTurnCount); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to reload autonomous project scoping state")
+		return
+	}
+	var persistedSpecification projectorchestration.ProjectSpecification
+	var persistedMissing []string
+	var persistedQuestions []projectorchestration.ScopingQuestion
+	if err := json.Unmarshal(persistedSpecJSON, &persistedSpecification); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to decode autonomous project scoping state")
+		return
+	}
+	_ = json.Unmarshal(persistedMissingJSON, &persistedMissing)
+	_ = json.Unmarshal(persistedQuestionsJSON, &persistedQuestions)
+	writeJSON(w, http.StatusOK, AutonomousScopingResponse{
+		Status: status, ReadinessScore: readinessScore,
+		MissingDimensions: persistedMissing, TurnCount: persistedTurnCount,
+		Questions: persistedQuestions, Specification: &persistedSpecification,
+		SessionID: uuidToString(session.ID), TaskID: uuidToString(sent.Task.ID), PendingTaskID: uuidToString(pendingTaskID),
 	})
 }

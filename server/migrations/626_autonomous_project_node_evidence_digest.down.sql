@@ -1,0 +1,4 @@
+DROP TRIGGER IF EXISTS autonomous_project_plan_node_completion_guard ON autonomous_project_plan_node;
+DROP FUNCTION IF EXISTS autonomous_project_plan_node_completion_guard();
+DROP FUNCTION IF EXISTS autonomous_project_node_has_deliverable_approval(UUID);
+DROP FUNCTION IF EXISTS autonomous_project_node_evidence_digest(UUID);

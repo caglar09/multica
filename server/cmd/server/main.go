@@ -733,6 +733,7 @@ func main() {
 		h.AutonomousWorkflowRestart = autonomousRuntime.RestartProjectWorkflow
 		h.ProjectLeaderSession = autonomousRuntime.EnsureProjectLeaderSession
 		h.ProjectLeaderCompletion = autonomousRuntime.ProcessProjectLeaderCompletion
+		h.ProjectLeaderFailure = autonomousRuntime.ProcessProjectLeaderFailure
 		h.ProjectLeaderApprove = autonomousRuntime.ApproveProjectLeaderChange
 	}
 

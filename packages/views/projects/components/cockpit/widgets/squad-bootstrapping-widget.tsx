@@ -17,7 +17,7 @@ export interface SquadBootstrappingWidgetProps {
   snapshot: AutonomousProjectSnapshot;
   canControl?: boolean;
   isConfirming?: boolean;
-  onConfirmTeam: (assignments: AutonomousRoleRuntimeAssignment[]) => void;
+  onConfirmTeam: (assignments: AutonomousRoleRuntimeAssignment[], selectionDigest: string) => void;
   onReplanTeam?: () => void;
   className?: string;
 }
@@ -69,7 +69,7 @@ export function SquadBootstrappingWidget({
       skill_mode: "inherit",
       skill_ids: [],
     }));
-    onConfirmTeam(payload);
+    if (snapshot.draft?.selection_digest) onConfirmTeam(payload, snapshot.draft.selection_digest);
   };
 
   if (!draft) return null;
@@ -125,7 +125,7 @@ export function SquadBootstrappingWidget({
               size="sm"
               className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8 px-3 font-medium"
               onClick={handleConfirm}
-              disabled={isConfirming || roles.length === 0}
+              disabled={isConfirming || roles.length === 0 || !snapshot.draft?.selection_digest}
             >
               <Check className="size-3.5 mr-1" />
               <span>{t(($) => $.cockpit.bootstrapping_confirm_button)}</span>

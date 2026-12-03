@@ -26,6 +26,13 @@ func init() {
 		"486_autonomous_project_handoff_implementation_task_index": "idx_autonomous_project_handoff_implementation_task",
 		"487_autonomous_project_handoff_target_task_index":         "idx_autonomous_project_handoff_target_task",
 		"491_autonomous_project_brain_fts_index":                   "autonomous_project_brain_entry_fts_idx",
+		"612_autonomous_project_approval_event_idempotency":        "uq_autonomous_project_approval_event_idempotency",
+		"613_autonomous_project_approval_event_subject":            "idx_autonomous_project_approval_event_subject",
+		"618_autonomous_project_approval_event_id":                 "uq_autonomous_project_approval_event_id",
+		"621_autonomous_project_scoping_state_project_index":       "idx_autonomous_project_scoping_state_project",
+		"628_autonomous_project_doc_sync_outbox_ready_idx":         "idx_autonomous_project_doc_sync_outbox_ready",
+		"629_autonomous_project_doc_sync_state_pending_idx":        "idx_autonomous_project_doc_sync_state_pending",
+		"633_autonomous_project_doc_sync_inbox_dedupe_idx":         "autonomous_project_doc_sync_inbox_dedupe_idx",
 	}
 	for version, indexName := range cleanups {
 		concurrentIndexCleanups[version] = indexName

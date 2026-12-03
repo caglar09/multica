@@ -117,10 +117,14 @@ func TestApprovalLedgerApprovalSurfaces(t *testing.T) {
 	`, projectID, workspaceID, teamPlan); err != nil {
 		t.Fatalf("insert awaiting team draft: %v", err)
 	}
+	var draftSelectionDigest string
+	if err := testPool.QueryRow(ctx, `SELECT autonomous_project_team_selection_digest($1)`, projectID).Scan(&draftSelectionDigest); err != nil {
+		t.Fatalf("calculate team selection digest before confirmation: %v", err)
+	}
 	runtimeID := newTestRuntime(t, "Approval Ledger Human Surface Runtime", "online")
 	confirmReq := withURLParam(newRequest(http.MethodPost,
 		"/api/projects/"+project.ID+"/autonomous/team/confirm",
-		map[string]any{"assignments": []map[string]any{{"role": "product_manager", "runtime_id": runtimeID, "skill_mode": "inherit"}}}), "id", project.ID)
+		map[string]any{"assignments": []map[string]any{{"role": "product_manager", "runtime_id": runtimeID, "skill_mode": "inherit"}}, "selection_digest": draftSelectionDigest}), "id", project.ID)
 	confirmW := httptest.NewRecorder()
 	testHandler.ConfirmProjectAutonomousTeam(confirmW, confirmReq)
 	if confirmW.Code != http.StatusAccepted {
@@ -137,7 +141,7 @@ func TestApprovalLedgerApprovalSurfaces(t *testing.T) {
 	}
 	var teamDigest string
 	if err := testPool.QueryRow(ctx, `SELECT autonomous_project_team_selection_digest($1)`, projectID).Scan(&teamDigest); err != nil {
-		t.Fatalf("calculate team selection digest: %v", err)
+		t.Fatalf("calculate confirmed team selection digest: %v", err)
 	}
 	assertApprovalLedgerEvent(t, projectID, "team-confirm:"+project.ID+":"+teamDigest, "team_draft", project.ID,
 		teamDigest, "approved", actorID, "Confirmed the configured autonomous team selection")

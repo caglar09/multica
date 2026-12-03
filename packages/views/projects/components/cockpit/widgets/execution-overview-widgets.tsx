@@ -6,6 +6,7 @@ import type {
   AutonomousActivityItem,
   AutonomousDiagnostic,
   AutonomousProjectSnapshot,
+  AutonomousProjectPlanSnapshot,
   AutonomousWorkflowRun,
 } from "@multica/core/types";
 import { cn } from "@multica/ui/lib/utils";
@@ -16,7 +17,8 @@ import { AutonomousPlanApprovalCard } from "../../autonomous-plan-approval-card"
 import { useT } from "../../../../i18n";
 
 type WaitingActions = {
-  onApprovePlan?: () => void;
+  onApprovePlan?: (digest?: string) => void;
+  onSavePlanDraft?: (plan: AutonomousProjectPlanSnapshot) => Promise<AutonomousProjectPlanSnapshot | null>;
   onRestartWorkflow?: () => void;
   onResumeExecution?: () => void;
   onReplan?: () => void;
@@ -109,7 +111,8 @@ export function WorkWaitingWidget({
               specificationApproved={snapshot.specification?.status === "approved"}
               canControl={canControl}
               isPending={Boolean(actions.pending)}
-              onApprove={() => actions.onApprovePlan?.()}
+              onApprove={(digest) => actions.onApprovePlan?.(digest)}
+              onSaveDraft={actions.onSavePlanDraft}
               labels={{
                 title: t(($) => $.plan_approval.title),
                 pendingDescription: t(($) => $.plan_approval.pending_description),
@@ -119,6 +122,27 @@ export function WorkWaitingWidget({
                 adminOnly: t(($) => $.plan_approval.admin_only),
                 specificationApprovalRequired: t(($) => $.specification_approval.plan_approval_required),
                 approve: t(($) => $.plan_approval.approve),
+                edit: t(($) => $.plan_approval.edit),
+                saveDraft: t(($) => $.plan_approval.save_draft),
+                addTask: t(($) => $.plan_approval.add_task),
+                removeTask: t(($) => $.plan_approval.remove_task),
+                moveUp: t(($) => $.plan_approval.move_up),
+                moveDown: t(($) => $.plan_approval.move_down),
+                taskTitle: t(($) => $.plan_approval.task_title),
+                taskDescription: t(($) => $.plan_approval.task_description),
+                acceptanceCriteria: t(($) => $.plan_approval.acceptance_criteria),
+                requirementIds: t(($) => $.plan_approval.requirement_ids),
+                requiredRoleFamily: t(($) => $.plan_approval.required_role_family),
+                requiredCapabilities: t(($) => $.plan_approval.required_capabilities),
+                risk: t(($) => $.plan_approval.risk),
+                maxAttempts: t(($) => $.plan_approval.max_attempts),
+                parentEpic: t(($) => $.plan_approval.parent_epic),
+                selectEpic: t(($) => $.plan_approval.select_epic),
+                noEpic: t(($) => $.plan_approval.no_epic),
+                draftValidationError: t(($) => $.plan_approval.draft_validation_error),
+                dependencies: t(($) => $.plan_approval.dependencies),
+                saveError: t(($) => $.plan_approval.save_error),
+                cancel: t(($) => $.plan_approval.cancel),
               }}
             />
           ) : (

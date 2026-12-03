@@ -159,8 +159,16 @@ func TestProjectLeaderSpecificationProposalRemainsAwaitingApproval(t *testing.T)
 	}))
 
 	specification := projectorchestration.ProjectSpecification{
-		Goal:    "Deliver a dependable project planning workflow",
-		Summary: "The project starts with a reviewable requirements specification.",
+		Goal:                      "Deliver a dependable project planning workflow",
+		Summary:                   "The project starts with a reviewable requirements specification.",
+		Personas:                  []string{"Workspace owners planning a project and reviewing requirements."},
+		ScopeIn:                   []string{"Capture and review project requirements."},
+		NonGoals:                  []string{"Automatically create implementation tasks before approval."},
+		NonFunctionalRequirements: []string{"Project intent remains private to workspace members."},
+		Constraints:               []string{"The specification remains pending until an owner approves it."},
+		ArchitectureContract: projectorchestration.ArchitectureContract{
+			TargetPlatforms: []string{"web"},
+		},
 		Requirements: []projectorchestration.SpecificationRequirement{{
 			ID: "REQ-001", Text: "A project manager drafts structured requirements before planning.",
 			Rationale: "The first plan must be grounded in explicit user intent.", Source: "project brief",
@@ -202,8 +210,81 @@ func TestProjectLeaderSpecificationProposalRemainsAwaitingApproval(t *testing.T)
 	if err != nil {
 		t.Fatalf("encode project leader completion envelope: %v", err)
 	}
+	incomplete := proposal
+	incomplete.ProposalID = "incomplete-spec-" + uuid.NewString()
+	incomplete.Specification = specification
+	incomplete.Specification.Personas = nil
+	incomplete.Specification.ScopeIn = nil
+	incomplete.Specification.NonGoals = nil
+	incomplete.Specification.Constraints = nil
+	incomplete.Specification.ArchitectureContract = projectorchestration.ArchitectureContract{}
+	incompleteDraftJSON, err := json.Marshal(incomplete.Specification)
+	if err != nil {
+		t.Fatalf("encode incomplete scoping draft: %v", err)
+	}
+	if _, err := fixture.pool.Exec(ctx, `
+		INSERT INTO autonomous_project_scoping_state (
+			workspace_id, project_id, status, pending_task_id, draft_spec
+		) VALUES ($1,$2,'processing',$3,$4)
+	`, fixture.workspaceID, projectID, taskID, incompleteDraftJSON); err != nil {
+		t.Fatalf("seed pending project leader scoping task: %v", err)
+	}
+	incompleteResponse, err := json.Marshal(projectorchestration.ProjectLeaderResponse{
+		Message:               "I need a little more information before I can draft the project contract.",
+		SpecificationProposal: &incomplete,
+	})
+	if err != nil {
+		t.Fatalf("encode incomplete project leader specification proposal: %v", err)
+	}
+	incompleteCompletion, err := json.Marshal(struct {
+		Output string `json:"output"`
+	}{Output: string(incompleteResponse)})
+	if err != nil {
+		t.Fatalf("encode incomplete project leader completion envelope: %v", err)
+	}
+	if err := NewMikaProjectLeaderExecutor(fixture.pool, nil).ProcessCompletion(ctx, taskID, incompleteCompletion); err != nil {
+		t.Fatalf("process incomplete project leader specification proposal: %v", err)
+	}
+	var incompleteRequestCount int
+	var incompleteScopingStatus string
+	var incompletePendingTask pgtype.UUID
+	if err := fixture.pool.QueryRow(ctx, `
+		SELECT count(*) FROM autonomous_project_change_request
+		WHERE workspace_id=$1 AND project_id=$2 AND request_key=$3
+	`, fixture.workspaceID, projectID, "project-leader-specification:"+incomplete.ProposalID).Scan(&incompleteRequestCount); err != nil {
+		t.Fatalf("check incomplete specification approval request: %v", err)
+	}
+	if err := fixture.pool.QueryRow(ctx, `
+		SELECT status, pending_task_id FROM autonomous_project_scoping_state WHERE workspace_id=$1 AND project_id=$2
+	`, fixture.workspaceID, projectID).Scan(&incompleteScopingStatus, &incompletePendingTask); err != nil {
+		t.Fatalf("read incomplete project leader scoping state: %v", err)
+	}
+	if incompleteRequestCount != 0 || incompleteScopingStatus != "needs_input" || incompletePendingTask.Valid {
+		t.Fatalf("incomplete specification gate = (requests=%d, status=%q, pending=%v), want (0, needs_input, none)", incompleteRequestCount, incompleteScopingStatus, incompletePendingTask.Valid)
+	}
 	if err := NewMikaProjectLeaderExecutor(fixture.pool, nil).ProcessCompletion(ctx, taskID, completion); err != nil {
 		t.Fatalf("process initial project leader specification proposal: %v", err)
+	}
+	var scopingStatus string
+	var scopingReadiness int
+	var scopingSpecJSON []byte
+	var scopingPendingTask pgtype.UUID
+	if err := fixture.pool.QueryRow(ctx, `
+		SELECT status, readiness_score, draft_spec, pending_task_id
+		FROM autonomous_project_scoping_state
+		WHERE workspace_id=$1 AND project_id=$2
+	`, fixture.workspaceID, projectID).Scan(&scopingStatus, &scopingReadiness, &scopingSpecJSON, &scopingPendingTask); err != nil {
+		t.Fatalf("load generated project leader scoping draft: %v", err)
+	}
+	if scopingStatus != "ready_for_approval" || scopingReadiness < projectorchestration.ScopingReadinessThreshold || scopingPendingTask.Valid {
+		t.Fatalf("generated scoping state = (%q, %d, pending=%v), want ready-for-approval above rubric threshold with no pending task", scopingStatus, scopingReadiness, scopingPendingTask.Valid)
+	}
+	var scopingSpec projectorchestration.ProjectSpecification
+	if err := json.Unmarshal(scopingSpecJSON, &scopingSpec); err != nil {
+		t.Fatalf("decode generated project leader scoping draft: %v", err)
+	}
+	if !reflect.DeepEqual(scopingSpec, specification) {
+		t.Fatalf("generated scoping draft = %#v, want %#v", scopingSpec, specification)
 	}
 
 	var planCount, headCount int
@@ -314,4 +395,67 @@ func purgeWorkflowApprovalEvents(t *testing.T, fixture *autonomousDeploymentBrid
 	if err := tx.Commit(fixture.ctx); err != nil {
 		t.Errorf("commit workflow approval event cleanup: %v", err)
 	}
+}
+
+func TestProjectLeaderFailureReleasesScopingTaskWithoutLosingDraft(t *testing.T) {
+	fixture := newAutonomousDeploymentBridgeFixture(t)
+	taskID := d2ParseUUID(t, uuid.NewString())
+	otherTaskID := d2ParseUUID(t, uuid.NewString())
+	wantDraft := projectorchestration.ProjectSpecification{Goal: "Keep the saved project scope"}
+	draftJSON, err := json.Marshal(wantDraft)
+	if err != nil {
+		t.Fatalf("encode saved project scope: %v", err)
+	}
+	if _, err := fixture.pool.Exec(fixture.ctx, `
+		INSERT INTO autonomous_project_scoping_state (
+			workspace_id, project_id, readiness_score, missing_dimensions,
+			turn_count, draft_spec, questions, status, pending_task_id
+		) VALUES ($1,$2,17,'["personas"]'::jsonb,3,$3,'[]'::jsonb,'processing',$4)
+	`, fixture.workspaceID, fixture.projectID, draftJSON, taskID); err != nil {
+		t.Fatalf("seed in-flight scoping state: %v", err)
+	}
+	executor := NewMikaProjectLeaderExecutor(fixture.pool, nil)
+	if err := executor.ProcessFailure(fixture.ctx, otherTaskID); err != nil {
+		t.Fatalf("process unrelated task failure: %v", err)
+	}
+
+	assertState := func(wantStatus string, wantPending bool) {
+		t.Helper()
+		var status string
+		var pendingTaskID pgtype.UUID
+		var readinessScore, turnCount int
+		var actualDraftJSON, missingJSON, questionsJSON []byte
+		if err := fixture.pool.QueryRow(fixture.ctx, `
+			SELECT status, pending_task_id, readiness_score, turn_count, draft_spec, missing_dimensions, questions
+			FROM autonomous_project_scoping_state WHERE workspace_id=$1 AND project_id=$2
+		`, fixture.workspaceID, fixture.projectID).Scan(
+			&status, &pendingTaskID, &readinessScore, &turnCount, &actualDraftJSON, &missingJSON, &questionsJSON,
+		); err != nil {
+			t.Fatalf("read scoping state: %v", err)
+		}
+		var actualDraft projectorchestration.ProjectSpecification
+		var missingDimensions []string
+		var questions []json.RawMessage
+		if err := json.Unmarshal(actualDraftJSON, &actualDraft); err != nil {
+			t.Fatalf("decode saved project scope: %v", err)
+		}
+		if err := json.Unmarshal(missingJSON, &missingDimensions); err != nil {
+			t.Fatalf("decode missing dimensions: %v", err)
+		}
+		if err := json.Unmarshal(questionsJSON, &questions); err != nil {
+			t.Fatalf("decode questions: %v", err)
+		}
+		if status != wantStatus || pendingTaskID.Valid != wantPending ||
+			(wantPending && pendingTaskID != taskID) || readinessScore != 17 || turnCount != 3 ||
+			!reflect.DeepEqual(actualDraft, wantDraft) || !reflect.DeepEqual(missingDimensions, []string{"personas"}) || len(questions) != 0 {
+			t.Fatalf("scoping state = (status=%q, pending=%v, readiness=%d, turns=%d, draft=%#v, missing=%v, questions=%v)",
+				status, pendingTaskID, readinessScore, turnCount, actualDraft, missingDimensions, questions)
+		}
+	}
+	assertState("processing", true)
+
+	if err := executor.ProcessFailure(fixture.ctx, taskID); err != nil {
+		t.Fatalf("process project leader failure: %v", err)
+	}
+	assertState("needs_input", false)
 }

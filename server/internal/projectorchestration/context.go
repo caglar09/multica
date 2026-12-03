@@ -3,11 +3,12 @@ package projectorchestration
 import "unicode/utf8"
 
 const (
-	ContextSchemaVersion = 2
-	DefaultContextBudget = 2800
+	ContextSchemaVersion = 3
+	DefaultContextBudget = 4300
 )
 
 var DefaultContextSectionBudgets = map[string]int{
+	"pinned_contract":       1500,
 	"specification":         450,
 	"policy":                250,
 	"brain":                 700,
@@ -77,7 +78,7 @@ func NewBoundedContext(
 	items map[string][]ContextItem,
 ) ContextPackage {
 	order := []string{
-		"specification", "policy", "brain", "predecessor_artifacts",
+		"pinned_contract", "specification", "policy", "brain", "predecessor_artifacts",
 		"structured_handoffs", "unresolved_findings", "repository_facts",
 	}
 	pkg := ContextPackage{
@@ -99,11 +100,12 @@ func NewBoundedContext(
 		}
 		return total
 	}
+	pinnedBudget := DefaultContextSectionBudgets["pinned_contract"]
 	policyBudget := min(DefaultContextSectionBudgets["policy"], sectionTokens("policy"))
-	specificationLimit := pkg.TotalTokenBudget - policyBudget
+	specificationLimit := pkg.TotalTokenBudget - pinnedBudget - policyBudget
 	specificationBudget := min(specificationLimit, max(DefaultContextSectionBudgets["specification"], sectionTokens("specification")))
-	remaining := pkg.TotalTokenBudget - policyBudget - specificationBudget
-	for _, name := range order[2:] {
+	remaining := pkg.TotalTokenBudget - pinnedBudget - policyBudget - specificationBudget
+	for _, name := range order[3:] {
 		budget := min(remaining, min(DefaultContextSectionBudgets[name], sectionTokens(name)))
 		otherSectionBudgets[name] = budget
 		remaining -= budget
@@ -111,7 +113,9 @@ func NewBoundedContext(
 	specificationBudget += remaining
 	for _, name := range order {
 		budget := DefaultContextSectionBudgets[name]
-		if name == "specification" {
+		if name == "pinned_contract" {
+			budget = pinnedBudget
+		} else if name == "specification" {
 			budget = specificationBudget
 		} else if name == "policy" {
 			budget = policyBudget

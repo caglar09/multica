@@ -81,6 +81,12 @@ import { parseWithFallback } from "./schema";
 import {
   AutonomousProjectPlanSnapshotSchema,
   AutonomousProjectSnapshotFieldsSchema,
+  AutonomousScopingTurnResponseSchema,
+  AutonomousTeamDraftSchema,
+  AutonomousProjectDeliverableReviewSchema,
+  AutonomousProjectDocSyncInboxResponseSchema,
+  AutonomousProjectDocSyncStatusResponseSchema,
+  ApproveAutonomousProjectScopingResponseSchema,
 } from "./schemas";
 import {
   ApproveProjectSpecificationResponseSchema,
@@ -103,6 +109,154 @@ describe("PortabilityPreviewSchema parses approval conflicts and specification c
       approval_conflicts: [],
       specification_changes: [],
     });
+  });
+});
+
+describe("autonomous lifecycle boundary schemas", () => {
+  it("defaults optional scoping, authority, and evidence fields for older servers", () => {
+    expect(AutonomousScopingTurnResponseSchema.parse({
+      status: "processing",
+      readiness_score: 91,
+      questions: [{ id: "scope", question: "What is in scope?" }],
+      pending_task_id: "task-1",
+      session_id: "session-1",
+      task_id: "task-1",
+    })).toMatchObject({
+      status: "processing",
+      missing_dimensions: [],
+      questions: [{ suggested_answers: [] }],
+      pending_task_id: "task-1",
+      session_id: "session-1",
+      task_id: "task-1",
+    });
+    expect(AutonomousScopingTurnResponseSchema.parse({
+      status: "ready_for_approval",
+      readiness_score: 100,
+      specification: {
+        goal: "Ship an approved feature",
+        summary: "Deliver a small feature",
+        requirements: [{ id: "REQ-1", text: "Ship it", rationale: "Required", source: "brief" }],
+      },
+    })).toMatchObject({
+      specification: {
+        goal: "Ship an approved feature",
+        summary: "Deliver a small feature",
+        requirements: [{ id: "REQ-1", text: "Ship it" }],
+        non_functional_requirements: [],
+      },
+    });
+    expect(AutonomousTeamDraftSchema.parse({
+      plan: { roles: [{ role: "developer", family: "coding", display_name: "Developer" }] },
+    }).plan.roles?.[0]?.authority).toBeUndefined();
+    expect(AutonomousProjectDeliverableReviewSchema.parse({
+      status: "awaiting_human_review",
+      evidence_digest: "sha256:digest",
+    })).toMatchObject({ requires_human_review: false, evidence: {}, diff_files: 0 });
+    expect(AutonomousProjectSnapshotFieldsSchema.parse({
+      scoping: { status: "approved" },
+    }).scoping?.status).toBe("approved");
+    expect(ApproveAutonomousProjectScopingResponseSchema.parse({
+      approved: true,
+      specification_revision_id: "spec-revision-1",
+      specification_revision: 1,
+      specification_digest: "a".repeat(64),
+    })).toMatchObject({ approved: true, specification_revision: 1 });
+  });
+
+  it("parses doc sync suggestions and explicit conflicts with safe defaults", () => {
+    const parsed = AutonomousProjectDocSyncInboxResponseSchema.parse({
+      items: [{ id: 3, path: "docs/PRD.md", content: "draft", digest: "d1", status: "awaiting_approval" }],
+      conflicts: [{ daemon_id: "daemon-1", path: "docs/ARCHITECTURE.md", details: { attempted: "d2" } }],
+    });
+    expect(parsed).toMatchObject({
+      items: [{ id: 3, path: "docs/PRD.md", observed_at: "" }],
+      conflicts: [{ daemon_id: "daemon-1", path: "docs/ARCHITECTURE.md", details: { attempted: "d2" }, updated_at: "" }],
+    });
+    expect(AutonomousProjectDocSyncInboxResponseSchema.parse({
+      items: [],
+      conflicts: [],
+      current_specification: {
+        revision: 2,
+        digest: "a".repeat(64),
+        specification: {
+          goal: "Build a dashboard",
+          summary: "Project summary",
+          requirements: [{ id: "REQ-1", text: "Show reports", rationale: "Core need", source: "user" }],
+        },
+      },
+      current_plan: null,
+    })).toMatchObject({
+      current_specification: { revision: 2, digest: "a".repeat(64), specification: { goal: "Build a dashboard" } },
+      current_plan: null,
+    });
+    expect(parsed.items[0]).not.toHaveProperty("previous_digest");
+    expect(AutonomousProjectDocSyncInboxResponseSchema.parse({
+      items: [],
+      conflicts: [],
+      current_plan: { revision: 2, digest: "a".repeat(64), plan: { goal: "Goal", specification: {}, policy: {}, nodes: [], edges: [] } },
+    }).current_plan).toMatchObject({ status: "unknown", revision: 2 });
+    expect(AutonomousProjectDocSyncInboxResponseSchema.parse({ unexpected: true })).toMatchObject({
+      items: [],
+      conflicts: [],
+      unexpected: true,
+    });
+  });
+
+  it("parses a lightweight project doc sync status and falls back on unknown states", () => {
+    expect(AutonomousProjectDocSyncStatusResponseSchema.parse({
+      sync: {
+        status: "syncing",
+        pending_outbox: 1,
+        pending_inbox: 2,
+        documents: [{ daemon_id: "daemon-1", path: "docs/PRD.md", status: "pending", updated_at: "2026-11-04T00:00:00Z" }],
+      },
+    })).toMatchObject({
+      sync: { status: "syncing", pending_outbox: 1, pending_inbox: 2, documents: [{ path: "docs/PRD.md", status: "pending" }] },
+    });
+    expect(AutonomousProjectDocSyncStatusResponseSchema.parse({
+      sync: { status: "future-status", pending_outbox: -1, pending_inbox: "invalid", documents: "invalid" },
+    })).toMatchObject({ sync: { status: "unknown", pending_outbox: 0, pending_inbox: 0, documents: [] } });
+  });
+
+  it("preserves parser candidates and parse errors from doc sync inbox items", () => {
+    const parsed = AutonomousProjectDocSyncInboxResponseSchema.parse({
+      items: [{
+        id: 9,
+        path: "docs/PRD.md",
+        content: "# Build a searchable catalog",
+        digest: "d".repeat(64),
+        status: "awaiting_approval",
+        observed_at: "2026-11-04T00:00:00Z",
+        suggested_specification: {
+          goal: "Build a searchable catalog",
+          summary: "Operators need a searchable catalog.",
+          requirements: [{ id: "REQ-1", text: "Track work", rationale: "Owners need visibility", source: "brief" }],
+        },
+        suggested_changed_fields: ["goal"],
+        suggested_plan: {
+          goal: "Build a searchable catalog",
+          specification: { requirements: ["REQ-1"] },
+          policy: { max_attempts: 3 },
+          nodes: [{ key: "task-1", title: "Implement search", required_capabilities: ["search"] }],
+          edges: [],
+          specification_revision_id: "spec-rev-4",
+        },
+      }, {
+        id: 10,
+        path: "docs/ARCHITECTURE.md",
+        content: "unsupported",
+        digest: "e".repeat(64),
+        parse_error: "document is not canonical",
+      }],
+      conflicts: [],
+    });
+
+    expect(parsed.items[0]).toMatchObject({
+      suggested_specification: { goal: "Build a searchable catalog" },
+      suggested_changed_fields: ["goal"],
+      suggested_plan: { nodes: [{ required_capabilities: ["search"] }], specification_revision_id: "spec-rev-4" },
+    });
+    expect(parsed.items[1]).toMatchObject({ parse_error: "document is not canonical", suggested_changed_fields: [] });
   });
 });
 
@@ -152,6 +306,75 @@ describe("autonomous project snapshot compatibility", () => {
       quality_gates: [],
       deployments: [],
       specification: null,
+    });
+
+    expect(AutonomousProjectSnapshotFieldsSchema.parse({
+      scoping: {
+        status: "processing",
+        readiness_score: 55,
+        turn_count: 3,
+        pending_task_id: "task-1",
+      },
+    }).scoping).toMatchObject({
+      status: "processing",
+      readiness_score: 55,
+      turn_count: 3,
+      pending_task_id: "task-1",
+    });
+
+    expect(AutonomousProjectSnapshotFieldsSchema.parse({
+      scoping: {
+        status: "ready_for_approval",
+        readiness_score: 100,
+        missing_dimensions: [],
+        turn_count: 2,
+        questions: [],
+        specification: {
+          goal: "Ship an approved feature",
+          summary: "Deliver a small feature",
+          requirements: [{ id: "REQ-1", text: "Ship it", rationale: "Required", source: "brief" }],
+        },
+      },
+    }).scoping).toMatchObject({
+      specification: {
+        goal: "Ship an approved feature",
+        summary: "Deliver a small feature",
+        requirements: [{ id: "REQ-1", text: "Ship it" }],
+        non_functional_requirements: [],
+      },
+    });
+
+    const legacyScoping = AutonomousProjectSnapshotFieldsSchema.parse({
+      scoping: {
+        status: "needs_input",
+        readiness_score: 24,
+        missing_dimensions: ["requirements"],
+        turn_count: 4,
+        questions: [],
+        specification: {
+          goal: "Build a project tracker",
+          summary: "Track project work",
+          requirements: null,
+          non_functional_requirements: null,
+          constraints: null,
+          non_goals: null,
+          definition_of_done: null,
+          acceptance_expectations: null,
+        },
+      },
+    });
+    expect(legacyScoping.scoping).toMatchObject({
+      status: "needs_input",
+      turn_count: 4,
+      specification: {
+        goal: "Build a project tracker",
+        requirements: [],
+        non_functional_requirements: [],
+        constraints: [],
+        non_goals: [],
+        definition_of_done: [],
+        acceptance_expectations: [],
+      },
     });
 
     expect(AutonomousProjectSnapshotFieldsSchema.parse({
@@ -208,12 +431,15 @@ describe("autonomous project snapshot compatibility", () => {
     });
 
     const plan = AutonomousProjectPlanSnapshotSchema.parse({
-      nodes: [{ id: "node-id", key: "task-a" }],
+      nodes: [{ id: "node-id", key: "task-a", required_capabilities: ["typescript"] }],
+      edges: [{ from: "task-a", to: "task-b", type: "artifact", required_artifact_type: "build" }],
     });
     expect(plan.nodes[0]).toMatchObject({
       is_epic: false,
       parent_epic_key: null,
+      required_capabilities: ["typescript"],
     });
+    expect(plan.edges[0]?.required_artifact_type).toBe("build");
   });
 
   it("keeps valid partial-data and deployment evidence", () => {

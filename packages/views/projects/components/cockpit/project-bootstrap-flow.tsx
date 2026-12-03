@@ -14,6 +14,7 @@ import { useState, type ReactNode } from "react";
 import type {
   AutonomousProjectSnapshot,
   AutonomousRoleRuntimeAssignment,
+  AutonomousTeamPlan,
 } from "@multica/core/types";
 import { cn } from "@multica/ui/lib/utils";
 import { Button } from "@multica/ui/components/ui/button";
@@ -30,13 +31,16 @@ import {
 
 import { useT } from "../../../i18n";
 import { SquadBootstrappingWidget } from "./widgets/squad-bootstrapping-widget";
+import { AutonomousTeamComposerCard } from "../autonomous-team-composer-card";
 
 export interface ProjectBootstrapFlowProps {
   snapshot?: AutonomousProjectSnapshot | null;
   projectDescription?: string | null;
   canControl: boolean;
   onRefreshProjectScope?: () => Promise<void>;
-  onConfirmTeam?: (assignments: AutonomousRoleRuntimeAssignment[]) => void;
+  onConfirmTeam?: (assignments: AutonomousRoleRuntimeAssignment[], selectionDigest: string) => void;
+  onSaveTeamDraft?: (plan: AutonomousTeamPlan) => Promise<string | null>;
+  isSavingTeamDraft?: boolean;
   onReplanTeam?: () => void;
   isConfirmingTeam?: boolean;
   onOpenLeaderChat: () => void;
@@ -50,6 +54,8 @@ export function ProjectBootstrapFlow({
   canControl,
   onRefreshProjectScope,
   onConfirmTeam,
+  onSaveTeamDraft,
+  isSavingTeamDraft = false,
   onReplanTeam,
   isConfirmingTeam,
   onOpenLeaderChat,
@@ -69,6 +75,7 @@ export function ProjectBootstrapFlow({
       snapshot?.workflows?.length ||
       snapshot?.team?.members.some((member) => member.current_task_id),
   );
+  const scopingProcessing = snapshot?.scoping?.status === "processing";
   const teamApproved = draft?.status === "provisioning" || teamProvisioned;
   const teamPlanned = Boolean(draft || teamProvisioned);
   const specificationApproved = snapshot?.specification?.status === "approved";
@@ -98,7 +105,11 @@ export function ProjectBootstrapFlow({
     { label: t(($) => $.cockpit.setup_team_planned), done: teamApproved, active: draft?.status === "awaiting_configuration" },
     { label: t(($) => $.cockpit.setup_team_approved), done: teamProvisioned, active: draft?.status === "provisioning" },
     { label: t(($) => $.cockpit.setup_team_provisioned), done: teamProvisioned, active: teamProvisioned && !planningStarted && !planCreated },
-    { label: t(($) => $.cockpit.setup_pm_thinking), done: planCreated, active: teamProvisioned && !planningStarted && !planCreated },
+    {
+      label: t(($) => $.cockpit.setup_pm_thinking),
+      done: planCreated,
+      active: teamProvisioned && !planCreated && (planningStarted || isStartingProjectPlanning || scopingProcessing),
+    },
     { label: t(($) => $.cockpit.setup_workers_started), done: workersStarted, active: planningStarted && !workersStarted },
   ];
 
@@ -159,6 +170,33 @@ export function ProjectBootstrapFlow({
 
       <div className="border-t bg-muted/10 p-4 md:p-5">
         {draft?.status === "awaiting_configuration" && onConfirmTeam ? (
+          <>
+          {onSaveTeamDraft ? (
+            <AutonomousTeamComposerCard
+              draft={draft}
+              canControl={canControl}
+              isPending={isSavingTeamDraft}
+              onSave={onSaveTeamDraft}
+              labels={{
+                title: t(($) => $.team_composer.title),
+                edit: t(($) => $.team_composer.edit),
+                cancel: t(($) => $.team_composer.cancel),
+                addRole: t(($) => $.team_composer.add_role),
+                removeRole: t(($) => $.team_composer.remove_role),
+                role: t(($) => $.team_composer.role),
+                displayName: t(($) => $.team_composer.display_name),
+                family: t(($) => $.team_composer.family),
+                allowedGlobs: t(($) => $.team_composer.allowed_globs),
+                forbiddenGlobs: t(($) => $.team_composer.forbidden_globs),
+                canExecuteShell: t(($) => $.team_composer.can_execute_shell),
+                canMutateRepo: t(($) => $.team_composer.can_mutate_repo),
+                canApproveQa: t(($) => $.team_composer.can_approve_qa),
+                save: t(($) => $.team_composer.save),
+                digest: t(($) => $.team_composer.digest),
+                saveError: t(($) => $.team_composer.save_error),
+              }}
+            />
+          ) : null}
           <SquadBootstrappingWidget
             snapshot={snapshot!}
             canControl={canControl}
@@ -167,6 +205,7 @@ export function ProjectBootstrapFlow({
             onReplanTeam={onReplanTeam}
             className="border-0 bg-transparent p-0 shadow-none"
           />
+          </>
         ) : draft?.status === "provisioning" ? (
           <FlowNotice icon={<LoaderCircle className="size-4 animate-spin" />} title={t(($) => $.cockpit.setup_provisioning_title)} detail={t(($) => $.cockpit.setup_provisioning_description)} />
         ) : teamProvisioned && !planningStarted && !planCreated ? (
@@ -183,12 +222,16 @@ export function ProjectBootstrapFlow({
                 <MessageSquare className="size-3.5" />
                 {t(($) => $.cockpit.setup_discuss_scope)}
               </Button>
-              {canControl && onStartProjectPlanning && specificationApproved ? (
+              {scopingProcessing ? (
+                <span role="status" className="text-caption text-muted-foreground">
+                  {t(($) => $.cockpit.setup_pm_thinking)}
+                </span>
+              ) : canControl && onStartProjectPlanning && specificationApproved ? (
                 <Button size="sm" className="text-xs" onClick={() => onStartProjectPlanning()} disabled={isStartingProjectPlanning} aria-busy={isStartingProjectPlanning}>
                   {isStartingProjectPlanning ? <LoaderCircle className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
                   {t(($) => $.cockpit.setup_start_planning)}
                 </Button>
-              ) : canControl && onStartProjectPlanning && !snapshot?.specification && hasReviewedDescription ? (
+              ) : canControl && onStartProjectPlanning && !snapshot?.specification && !snapshot?.scoping?.specification && hasReviewedDescription ? (
                 <Dialog open={scopeApprovalOpen} onOpenChange={handleScopeApprovalOpenChange}>
                   <DialogTrigger render={<Button size="sm" className="text-xs" disabled={isStartingProjectPlanning || isRefreshingScope} /> }>
                     {isRefreshingScope ? <LoaderCircle className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
@@ -220,7 +263,7 @@ export function ProjectBootstrapFlow({
                     </DialogFooter>
                   </DialogContent>
                 </Dialog>
-              ) : canControl && onStartProjectPlanning && !snapshot?.specification ? (
+              ) : canControl && onStartProjectPlanning && !snapshot?.specification && !snapshot?.scoping?.specification ? (
                 <span role="status" className="text-caption text-muted-foreground">
                   {t(($) => $.cockpit.setup_scope_missing)}
                 </span>

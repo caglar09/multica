@@ -185,10 +185,20 @@ export interface PortableSpecificationRequirement {
 export interface PortableProjectSpecification {
   goal: string;
   summary: string;
+  personas?: string[];
+  scope_in?: string[];
   requirements: PortableSpecificationRequirement[];
   non_functional_requirements: string[];
   constraints: string[];
   non_goals: string[];
+  deferred_features?: string[];
+  architecture_contract?: {
+    target_platforms?: string[];
+    technology_stack?: string[];
+    directory_structure?: string[];
+    forbidden_deps?: string[];
+    active_adrs?: string[];
+  };
   definition_of_done: string[];
   acceptance_expectations: string[];
 }

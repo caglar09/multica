@@ -23,11 +23,12 @@ RUN cd server && CGO_ENABLED=0 go build -ldflags "-s -w" -o bin/maintenance ./cm
 RUN cd server && CGO_ENABLED=0 go build -ldflags "-s -w" -o bin/backfill_task_usage_hourly ./cmd/backfill_task_usage_hourly
 RUN cd server && CGO_ENABLED=0 go build -ldflags "-s -w" -o bin/backfill_codex_usage_cache ./cmd/backfill_codex_usage_cache
 RUN cd server && CGO_ENABLED=0 go build -ldflags "-s -w" -o bin/diagnostics-agent ./cmd/diagnostics-agent
+RUN cd server && CGO_ENABLED=0 go build -ldflags "-s -w" -o bin/quality-gate ./cmd/quality-gate
 
 # --- Runtime stage ---
 FROM alpine:3.21
 
-RUN apk add --no-cache ca-certificates tzdata
+RUN apk add --no-cache ca-certificates tzdata git docker-cli
 
 WORKDIR /app
 
@@ -38,6 +39,7 @@ COPY --from=builder /src/server/bin/maintenance .
 COPY --from=builder /src/server/bin/backfill_task_usage_hourly .
 COPY --from=builder /src/server/bin/backfill_codex_usage_cache .
 COPY --from=builder /src/server/bin/diagnostics-agent .
+COPY --from=builder /src/server/bin/quality-gate .
 COPY server/migrations/ ./migrations/
 COPY LICENSE NOTICE ./
 COPY docker/entrypoint.sh .

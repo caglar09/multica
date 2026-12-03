@@ -43,6 +43,28 @@ func CompileDirectProjectContext(
 	if err != nil {
 		return DirectContextCompilation{}, err
 	}
+	specificationItems, err := authoritativeSpecificationItems(plan.Goal, plan.Specification, util.UUIDToString(plan.PlanID), plan.RequirementIDs)
+	if err != nil {
+		return DirectContextCompilation{}, err
+	}
+	if err := appendPinnedAcceptanceCriteria(specificationItems, []byte(plan.NodeAcceptanceCriteria)); err != nil {
+		return DirectContextCompilation{}, err
+	}
+	if err := appendPinnedAuthorityBoundary(specificationItems, plan.AuthorityBoundary); err != nil {
+		return DirectContextCompilation{}, err
+	}
+	pinnedItems := make([]ContextItem, 0, 1)
+	authoritativeItems := make([]ContextItem, 0, len(specificationItems)-1)
+	for _, item := range specificationItems {
+		if item.Type == "pinned_project_contract" {
+			pinnedItems = append(pinnedItems, item)
+		} else {
+			authoritativeItems = append(authoritativeItems, item)
+		}
+	}
+	if len(pinnedItems) != 1 {
+		return DirectContextCompilation{}, fmt.Errorf("%w: expected one pinned project contract, got %d", ErrAuthoritativeContextTruncated, len(pinnedItems))
+	}
 	roleFamily := contextRoleFamily(handoffKind, plan.RequiredRoleFamily, plan.NodeKind)
 	// Direct review/incident stages do not carry the issue-workflow handoff kind
 	// that normally disambiguates the role. Keep the package role-aware even when
@@ -75,6 +97,7 @@ func CompileDirectProjectContext(
 	}
 
 	items := map[string][]ContextItem{
+		"pinned_contract":       pinnedItems,
 		"specification":         {},
 		"policy":                {},
 		"brain":                 {},
@@ -83,13 +106,12 @@ func CompileDirectProjectContext(
 		"unresolved_findings":   {},
 		"repository_facts":      {},
 	}
-	items["specification"] = append(items["specification"], ContextItem{
-		Source:    "project_specification",
-		Ref:       util.UUIDToString(plan.PlanID),
-		Type:      "authoritative_specification",
-		Authority: string(AuthorityAuthoritativeSpec),
-		Text:      fmt.Sprintf("Goal: %s\nSpecification: %s", plan.Goal, strings.TrimSpace(string(plan.Specification))),
-	})
+	checkpoints, err := completedEpicMemoryCheckpoints(ctx, tx, issue.WorkspaceID, issue.ProjectID)
+	if err != nil {
+		return DirectContextCompilation{}, fmt.Errorf("load completed Epic memory checkpoints: %w", err)
+	}
+	items["brain"] = append(items["brain"], checkpoints...)
+	items["specification"] = append(items["specification"], authoritativeItems...)
 	items["policy"] = append(items["policy"], ContextItem{
 		Source:    "project_policy",
 		Ref:       util.UUIDToString(plan.PlanID),
@@ -152,11 +174,11 @@ func CompileDirectProjectContext(
 		repositoryRevision,
 		items,
 	)
-	if pkg.UsedTokens > pkg.TotalTokenBudget {
-		return DirectContextCompilation{}, fmt.Errorf(
-			"compiled direct context exceeds hard token budget: %d > %d",
-			pkg.UsedTokens, pkg.TotalTokenBudget,
-		)
+	if err := validateAuthoritativeContext(pkg); err != nil {
+		return DirectContextCompilation{}, err
+	}
+	if err := validateContextTokenBudget(pkg); err != nil {
+		return DirectContextCompilation{}, err
 	}
 
 	snapshotID, err := ensureContextBrainSnapshot(ctx, tx, issue, plan, brainRevision)

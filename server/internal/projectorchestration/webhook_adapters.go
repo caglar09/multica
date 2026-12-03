@@ -327,10 +327,6 @@ func (a *webhookAdapters) Run(ctx context.Context, request QualityGateRequest) (
 		!gitCommitSHA.MatchString(request.CommitSHA) {
 		return QualityGateResult{}, errors.New("quality webhook requires complete task, worktree, repository, and commit identity")
 	}
-	command, err := detectDaemonQualityCommand(request.WorktreePath, request.GateType, request.CommitSHA)
-	if err != nil {
-		return QualityGateResult{}, fmt.Errorf("detect allowed quality command: %w", err)
-	}
 	payload := map[string]any{
 		"action":               "quality_gate",
 		"workspace_id":         util.UUIDToString(request.WorkspaceID),
@@ -343,16 +339,15 @@ func (a *webhookAdapters) Run(ctx context.Context, request QualityGateRequest) (
 		"worktree_path":        request.WorktreePath,
 		"repo_path":            request.RepoPath,
 		"commit_sha":           request.CommitSHA,
-		"expected_command":     command.display,
-		"expected_image":       command.image,
 		"expected_runner_type": "webhook_oci",
+		"release_contract":     request.ReleaseContract,
 		"artifact":             request.Artifact,
 	}
 	var result QualityGateResult
 	if err := a.postQuality(ctx, a.qualityURL, payload, &result); err != nil {
 		return QualityGateResult{}, err
 	}
-	if err := validateWebhookQualityGateResult(a.bearerToken, request, command, &result); err != nil {
+	if err := validateWebhookQualityGateResult(a.bearerToken, request, &result); err != nil {
 		result.Passed = false
 		result.Error = boundedQualityString(err.Error(), 4096)
 		return result, err
@@ -361,31 +356,32 @@ func (a *webhookAdapters) Run(ctx context.Context, request QualityGateRequest) (
 }
 
 type qualityGateAttestationPayload struct {
-	WorkspaceID              string `json:"workspace_id"`
-	ProjectID                string `json:"project_id"`
-	PlanID                   string `json:"plan_id"`
-	NodeID                   string `json:"node_id"`
-	IssueID                  string `json:"issue_id"`
-	TaskID                   string `json:"task_id"`
-	GateType                 string `json:"gate_type"`
-	WorktreePath             string `json:"worktree_path"`
-	RepoPath                 string `json:"repo_path"`
-	CommitSHA                string `json:"commit_sha"`
-	ExecutedCommand          string `json:"executed_command"`
-	ContainerImage           string `json:"container_image"`
-	ContainerImageID         string `json:"container_image_id"`
-	PackageManagerVersion    string `json:"package_manager_version"`
-	SourceSnapshot           string `json:"source_snapshot"`
-	SourceSnapshotDigest     string `json:"source_snapshot_digest"`
-	NetworkDisabled          bool   `json:"network_disabled"`
-	HostEnvironmentInherited bool   `json:"host_environment_inherited"`
-	TaskWorktreeMounted      bool   `json:"task_worktree_mounted"`
-	MemoryLimit              string `json:"memory_limit"`
-	CPULimit                 string `json:"cpu_limit"`
-	PIDLimit                 string `json:"pid_limit"`
-	TmpfsLimit               string `json:"tmpfs_limit"`
-	ExitCode                 int    `json:"exit_code"`
-	ResultDigest             string `json:"result_digest"`
+	WorkspaceID              string           `json:"workspace_id"`
+	ProjectID                string           `json:"project_id"`
+	PlanID                   string           `json:"plan_id"`
+	NodeID                   string           `json:"node_id"`
+	IssueID                  string           `json:"issue_id"`
+	TaskID                   string           `json:"task_id"`
+	ReleaseContract          *ReleaseContract `json:"release_contract,omitempty"`
+	GateType                 string           `json:"gate_type"`
+	WorktreePath             string           `json:"worktree_path"`
+	RepoPath                 string           `json:"repo_path"`
+	CommitSHA                string           `json:"commit_sha"`
+	ExecutedCommand          string           `json:"executed_command"`
+	ContainerImage           string           `json:"container_image"`
+	ContainerImageID         string           `json:"container_image_id"`
+	PackageManagerVersion    string           `json:"package_manager_version"`
+	SourceSnapshot           string           `json:"source_snapshot"`
+	SourceSnapshotDigest     string           `json:"source_snapshot_digest"`
+	NetworkDisabled          bool             `json:"network_disabled"`
+	HostEnvironmentInherited bool             `json:"host_environment_inherited"`
+	TaskWorktreeMounted      bool             `json:"task_worktree_mounted"`
+	MemoryLimit              string           `json:"memory_limit"`
+	CPULimit                 string           `json:"cpu_limit"`
+	PIDLimit                 string           `json:"pid_limit"`
+	TmpfsLimit               string           `json:"tmpfs_limit"`
+	ExitCode                 int              `json:"exit_code"`
+	ResultDigest             string           `json:"result_digest"`
 }
 
 func qualityGateAttestationPayloadFor(request QualityGateRequest, command daemonQualityCommand, result QualityGateResult) ([]byte, error) {
@@ -427,7 +423,8 @@ func qualityGateAttestationPayloadFor(request QualityGateRequest, command daemon
 		ProjectID:   util.UUIDToString(request.ProjectID), PlanID: util.UUIDToString(request.PlanID),
 		NodeID: util.UUIDToString(request.NodeID), IssueID: util.UUIDToString(request.IssueID),
 		TaskID: util.UUIDToString(request.TaskID), GateType: request.GateType,
-		WorktreePath: request.WorktreePath, RepoPath: request.RepoPath,
+		ReleaseContract: request.ReleaseContract,
+		WorktreePath:    request.WorktreePath, RepoPath: request.RepoPath,
 		CommitSHA: request.CommitSHA, ExecutedCommand: command.display,
 		ContainerImage: command.image, ContainerImageID: imageID, PackageManagerVersion: packageManagerVersion,
 		SourceSnapshot: sourceSnapshot, SourceSnapshotDigest: snapshotDigest,
@@ -445,9 +442,13 @@ func signQualityGateAttestation(secret string, payload []byte) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func validateWebhookQualityGateResult(secret string, request QualityGateRequest, command daemonQualityCommand, result *QualityGateResult) error {
+func validateWebhookQualityGateResult(secret string, request QualityGateRequest, result *QualityGateResult) error {
 	if result == nil {
 		return errors.New("quality webhook returned an empty result")
+	}
+	command, err := qualityCommandFromResult(request, *result)
+	if err != nil {
+		return err
 	}
 	if result.RunnerType != "webhook_oci" || result.TaskID != util.UUIDToString(request.TaskID) ||
 		result.GateType != request.GateType || result.WorktreePath != request.WorktreePath ||
@@ -473,6 +474,9 @@ func validateWebhookQualityGateResult(secret string, request QualityGateRequest,
 		return errors.New("quality webhook result has no attributable evidence")
 	}
 	if err := validateQualityEvidenceKeys(result.Evidence); err != nil {
+		return err
+	}
+	if err := validateWebhookReleaseEvidence(request, result); err != nil {
 		return err
 	}
 	if !qualityEvidenceMatches(result, request) {
@@ -556,11 +560,53 @@ func validateQualityEvidenceKeys(evidence map[string]any) error {
 		"host_environment_inherited": {}, "task_worktree_mounted": {}, "stdout": {}, "stderr": {},
 		"duration_ms": {}, "output_truncated": {}, "test_count": {}, "failed_count": {},
 		"artifact_digest": {}, "attestation": {}, "resource_limits": {}, "package_manager_version": {},
-		"source_snapshot": {}, "error": {},
+		"source_snapshot": {}, "error": {}, "browser_qa": {}, "release_builder": {}, "release_outputs": {},
 	}
 	for key := range evidence {
 		if _, ok := allowed[key]; !ok {
 			return fmt.Errorf("quality webhook returned unknown evidence field %q", key)
+		}
+	}
+	return nil
+}
+
+func validateWebhookReleaseEvidence(request QualityGateRequest, result *QualityGateResult) error {
+	builder, hasBuilder := qualityEvidenceString(result.Evidence, "release_builder")
+	outputs, hasOutputs := result.Evidence["release_outputs"]
+	if request.ReleaseContract == nil {
+		if hasBuilder || hasOutputs {
+			return errors.New("quality webhook returned release evidence without a release contract")
+		}
+		return nil
+	}
+	contract := request.ReleaseContract
+	if err := validateReleaseContract(*contract); err != nil {
+		return err
+	}
+	if !hasBuilder || builder != contract.Builder || !hasOutputs {
+		return errors.New("quality webhook release evidence does not match the requested builder")
+	}
+	var actual []string
+	switch values := outputs.(type) {
+	case []string:
+		actual = values
+	case []any:
+		for _, value := range values {
+			text, ok := value.(string)
+			if !ok {
+				return errors.New("quality webhook release outputs are malformed")
+			}
+			actual = append(actual, text)
+		}
+	default:
+		return errors.New("quality webhook release outputs are malformed")
+	}
+	if len(actual) != len(contract.Outputs) {
+		return errors.New("quality webhook release outputs do not match the requested contract")
+	}
+	for i := range actual {
+		if actual[i] != contract.Outputs[i] {
+			return errors.New("quality webhook release outputs do not match the requested contract")
 		}
 	}
 	return nil

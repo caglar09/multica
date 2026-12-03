@@ -115,14 +115,22 @@ import type {
   SyncProjectRequest,
   PortabilityResult,
   AutonomousProjectPlanSnapshot,
+  AutonomousProjectScopingState,
+  PortableProjectSpecification,
+  ApproveAutonomousProjectScopingResponse,
   ApproveAutonomousProjectPlanResponse,
   AutonomousProjectSnapshot,
+  AutonomousProjectDocSyncInboxResponse,
+  AutonomousProjectDocSyncStatusResponse,
+  ReviewAutonomousProjectDocSyncDecision,
+  ReviewAutonomousProjectDocSyncResponse,
   ProjectLeaderChat,
   ProjectLeaderChangeRequest,
   ProjectReportSnapshot,
   DiagnosticLogsResponse,
   DiagnosticLogQuery,
   AutonomousRoleRuntimeAssignment,
+  AutonomousTeamPlan,
   UpdateAutonomousBrainConfig,
   CreateProjectRequest,
   UpdateProjectRequest,
@@ -298,10 +306,19 @@ import {
   ProjectPortabilityResultSchema,
   ApproveAutonomousProjectPlanResponseSchema,
   ApproveProjectSpecificationResponseSchema,
+  ApproveAutonomousProjectScopingResponseSchema,
+  EMPTY_APPROVE_AUTONOMOUS_PROJECT_SCOPING_RESPONSE,
   RejectProjectSpecificationResponseSchema,
   AutonomousProjectControlSchema,
   AutonomousProjectPlanSnapshotSchema,
+  AutonomousScopingTurnResponseSchema,
+  AutonomousTeamDraftUpdateResponseSchema,
+  AutonomousPlanDraftUpdateResponseSchema,
+  AutonomousDeliverableDecisionResponseSchema,
   AutonomousProjectSnapshotFieldsSchema,
+  AutonomousProjectDocSyncInboxResponseSchema,
+  AutonomousProjectDocSyncStatusResponseSchema,
+  ReviewAutonomousProjectDocSyncResponseSchema,
   CancelProjectAutonomousResponseSchema,
   CancelTaskResponseSchema,
   ChatDraftRestoresResponseSchema,
@@ -4285,6 +4302,130 @@ export class ApiClient {
     };
   }
 
+  async getProjectAutonomousDocSyncInbox(id: string): Promise<AutonomousProjectDocSyncInboxResponse> {
+    const endpoint = `/api/projects/${id}/autonomous/doc-sync/inbox`;
+    const raw = await this.fetch<unknown>(endpoint);
+    return parseWithFallback(
+      raw,
+      AutonomousProjectDocSyncInboxResponseSchema,
+      { items: [], conflicts: [] },
+      { endpoint: `GET ${endpoint}` },
+    );
+  }
+
+  async getProjectAutonomousDocSyncStatus(id: string): Promise<AutonomousProjectDocSyncStatusResponse> {
+    const endpoint = `/api/projects/${id}/autonomous/doc-sync/status`;
+    const raw = await this.fetch<unknown>(endpoint);
+    return parseWithFallback(
+      raw,
+      AutonomousProjectDocSyncStatusResponseSchema,
+      { sync: { status: "unknown", pending_outbox: 0, pending_inbox: 0, documents: [] } },
+      { endpoint: `GET ${endpoint}` },
+    );
+  }
+
+  async reviewProjectAutonomousDocSyncInbox(
+    id: string,
+    inboxId: number,
+    review: ReviewAutonomousProjectDocSyncDecision,
+  ): Promise<ReviewAutonomousProjectDocSyncResponse> {
+    const endpoint = `/api/projects/${id}/autonomous/doc-sync/inbox/${inboxId}/review`;
+    const raw = await this.fetch<unknown>(endpoint, {
+      method: "POST",
+      body: JSON.stringify(review),
+    });
+    return parseWithFallback(
+      raw,
+      ReviewAutonomousProjectDocSyncResponseSchema,
+      { status: review.decision === "reject" ? "rejected" : "staged" },
+      { endpoint: `POST ${endpoint}` },
+    );
+  }
+
+  async advanceProjectAutonomousScoping(id: string, message: string) {
+    const endpoint = `/api/projects/${id}/autonomous/scoping/turn`;
+    const raw = await this.fetch<unknown>(endpoint, {
+      method: "POST",
+      body: JSON.stringify({ message }),
+    });
+    return parseWithFallback<AutonomousProjectScopingState>(raw, AutonomousScopingTurnResponseSchema, {
+      status: "needs_input" as const,
+      readiness_score: 0,
+      missing_dimensions: [],
+      turn_count: 0,
+      questions: [],
+      specification: undefined,
+      pending_task_id: null,
+      session_id: "",
+      task_id: "",
+    }, { endpoint: `POST ${endpoint}` });
+  }
+
+  async approveProjectAutonomousScoping(
+    id: string,
+    specification: PortableProjectSpecification,
+  ): Promise<ApproveAutonomousProjectScopingResponse> {
+    const endpoint = "POST /api/projects/{id}/autonomous/scoping/approve";
+    const raw = await this.fetch<unknown>(`/api/projects/${id}/autonomous/scoping/approve`, {
+      method: "POST",
+      body: JSON.stringify({ specification }),
+    });
+    return parseWithFallback(raw, ApproveAutonomousProjectScopingResponseSchema, EMPTY_APPROVE_AUTONOMOUS_PROJECT_SCOPING_RESPONSE, { endpoint });
+  }
+
+  async updateProjectAutonomousTeamDraft(id: string, plan: AutonomousTeamPlan) {
+    const endpoint = `/api/projects/${id}/autonomous/team/draft`;
+    const raw = await this.fetch<unknown>(endpoint, {
+      method: "PUT",
+      body: JSON.stringify({ plan }),
+    });
+    const result = parseWithFallback<typeof AutonomousTeamDraftUpdateResponseSchema._output | null>(
+      raw,
+      AutonomousTeamDraftUpdateResponseSchema.nullable(),
+      null,
+      { endpoint: `PUT ${endpoint}` },
+    );
+    if (!result) throw new Error("invalid autonomous team draft response");
+    return result;
+  }
+
+  async updateProjectAutonomousPlanDraft(id: string, plan: AutonomousProjectPlanSnapshot) {
+    const endpoint = `/api/projects/${id}/autonomous/plan/draft`;
+    const raw = await this.fetch<unknown>(endpoint, {
+      method: "PATCH",
+      body: JSON.stringify({ plan_digest: plan.plan_digest, nodes: plan.nodes, edges: plan.edges }),
+    });
+    const result = parseWithFallback<typeof AutonomousPlanDraftUpdateResponseSchema._output | null>(
+      raw,
+      AutonomousPlanDraftUpdateResponseSchema.nullable(),
+      null,
+      { endpoint: `PATCH ${endpoint}` },
+    );
+    if (!result?.updated) throw new Error("invalid autonomous plan draft response");
+    return result;
+  }
+
+  async decideAutonomousProjectDeliverable(
+    id: string,
+    nodeId: string,
+    decision: "approve" | "reject",
+    evidenceDigest: string,
+    rationale?: string,
+  ) {
+    const action = decision === "approve" ? "approve-deliverable" : "reject-deliverable";
+    const endpoint = `/api/projects/${id}/autonomous/nodes/${nodeId}/${action}`;
+    const raw = await this.fetch<unknown>(endpoint, {
+      method: "POST",
+      body: JSON.stringify(decision === "approve"
+        ? { evidence_digest: evidenceDigest }
+        : { evidence_digest: evidenceDigest, rationale }),
+    });
+    return parseWithFallback(raw, AutonomousDeliverableDecisionResponseSchema, {
+      status: "",
+      evidence_digest: "",
+    }, { endpoint: `POST ${endpoint}` });
+  }
+
   async approveProjectAutonomousPlan(
     id: string,
     planDigest: string,
@@ -4403,10 +4544,11 @@ export class ApiClient {
   async confirmProjectAutonomousTeam(
     id: string,
     assignments: AutonomousRoleRuntimeAssignment[],
+    selectionDigest: string,
   ): Promise<{ provisioning: boolean }> {
     return this.fetch(`/api/projects/${id}/autonomous/team/confirm`, {
       method: "POST",
-      body: JSON.stringify({ assignments }),
+      body: JSON.stringify({ assignments, selection_digest: selectionDigest }),
     });
   }
 

@@ -36,7 +36,7 @@ func traceabilityPlan() Plan {
 		Policy:        DefaultPolicy(),
 		Nodes: []NodeSpec{
 			{Key: "implement", Kind: NodeImplementation, Title: "Implement requirements", RequirementIDs: implementationIDs, AcceptanceCriteria: []string{"Both requirements are implemented"}, Risk: RiskMedium, MaxAttempts: 3},
-			{Key: "review", Kind: NodeReview, Title: "Review the implementation", RequirementIDs: verificationIDs, AcceptanceCriteria: []string{"Both requirements pass independent review"}, Risk: RiskLow, MaxAttempts: 3},
+			{Key: "review", Kind: NodeReview, Title: "Review the implementation", RequirementIDs: verificationIDs, AcceptanceCriteria: []string{"Both requirements are implemented"}, Risk: RiskLow, MaxAttempts: 3},
 		},
 		Edges: []EdgeSpec{{From: "implement", To: "review", Type: DependencyHard}},
 	}
@@ -259,7 +259,7 @@ func TestPlannerOverlaysAuthoritativeSpecificationAndAcceptsCompleteCoverage(t *
 func TestPlannerRejectsRequirementWithoutIndependentVerificationAfterRepair(t *testing.T) {
 	specification := traceabilitySpecification()
 	plan := traceabilityPlan()
-	plan.Nodes[1].RequirementIDs = []string{"REQ-1"}
+	plan.Nodes[0].RequirementIDs = []string{"REQ-1"}
 	output, err := json.Marshal(plan)
 	if err != nil {
 		t.Fatalf("marshal planner output: %v", err)

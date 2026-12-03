@@ -12,25 +12,36 @@ import (
 const PlannerVersion = 1
 
 const (
-	RoleProductManager    = "product_manager"
-	RoleSolutionArchitect = "solution_architect"
-	RoleBackendEngineer   = "backend_engineer"
-	RoleFrontendEngineer  = "frontend_engineer"
-	RoleMobileEngineer    = "mobile_engineer"
-	RoleFullstackEngineer = "fullstack_engineer"
-	RoleCodeReviewer      = "code_reviewer"
-	RoleQAEngineer        = "qa_engineer"
+	RoleProductManager     = "product_manager"
+	RoleSolutionArchitect  = "solution_architect"
+	RoleBackendEngineer    = "backend_engineer"
+	RoleFrontendEngineer   = "frontend_engineer"
+	RoleMobileEngineer     = "mobile_engineer"
+	RoleFullstackEngineer  = "fullstack_engineer"
+	RoleCodeReviewer       = "code_reviewer"
+	RoleQAEngineer         = "qa_engineer"
+	RoleDocumentationAgent = "documentation_agent"
 )
 
+type RoleAuthorityBoundary struct {
+	AllowedWriteGlobs []string `json:"allowed_write_globs"`
+	ForbiddenGlobs    []string `json:"forbidden_globs,omitempty"`
+	CanExecuteShell   bool     `json:"can_execute_shell"`
+	CanMutateRepo     bool     `json:"can_mutate_repo"`
+	CanApproveQA      bool     `json:"can_approve_qa"`
+}
+
 type RoleSpec struct {
-	Role             string   `json:"role"`
-	Family           string   `json:"family"`
-	DisplayName      string   `json:"display_name"`
-	Description      string   `json:"description"`
-	Capabilities     []string `json:"capabilities,omitempty"`
-	Responsibilities []string `json:"responsibilities,omitempty"`
-	Reason           string   `json:"reason,omitempty"`
-	Instructions     string   `json:"instructions,omitempty"`
+	Role             string                `json:"role"`
+	Family           string                `json:"family"`
+	DisplayName      string                `json:"display_name"`
+	Description      string                `json:"description"`
+	Capabilities     []string              `json:"capabilities,omitempty"`
+	Responsibilities []string              `json:"responsibilities,omitempty"`
+	Authority        RoleAuthorityBoundary `json:"authority"`
+	Required         bool                  `json:"required"`
+	Reason           string                `json:"reason,omitempty"`
+	Instructions     string                `json:"instructions,omitempty"`
 }
 
 type Plan struct {
@@ -42,6 +53,40 @@ type Plan struct {
 	PlannerName        string     `json:"planner_name,omitempty"`
 	PlannerModel       string     `json:"planner_model,omitempty"`
 	Roles              []RoleSpec `json:"roles"`
+}
+
+func ValidatePlan(plan Plan) error {
+	if len(plan.Roles) == 0 {
+		return ErrInvalidTeamPlan
+	}
+	roles := make(map[string]RoleSpec, len(plan.Roles))
+	engineering, verification, manager, requiredQA := false, false, false, false
+	for _, role := range plan.Roles {
+		if strings.TrimSpace(role.Role) == "" || role.Role != strings.TrimSpace(role.Role) || strings.TrimSpace(role.Family) == "" {
+			return ErrInvalidTeamPlan
+		}
+		if _, exists := roles[role.Role]; exists {
+			return ErrInvalidTeamPlan
+		}
+		roles[role.Role] = role
+		manager = manager || role.Role == RoleProductManager && role.Required
+		requiredQA = requiredQA || role.Role == RoleQAEngineer && role.Required
+		verification = verification || role.Role == RoleQAEngineer || role.Role == RoleCodeReviewer
+		if role.Authority.CanApproveQA && role.Role != RoleQAEngineer {
+			return ErrInvalidTeamPlan
+		}
+		engineering = engineering || role.Family == "engineering" || role.Family == "backend" || role.Family == "frontend" || role.Family == "mobile" || role.Family == "fullstack"
+	}
+	if !manager || !requiredQA || !engineering || !verification {
+		return ErrInvalidTeamPlan
+	}
+	if plan.ImplementationRole != "" {
+		role, exists := roles[plan.ImplementationRole]
+		if !exists || (role.Family != "engineering" && role.Family != "backend" && role.Family != "frontend" && role.Family != "mobile" && role.Family != "fullstack") {
+			return ErrInvalidTeamPlan
+		}
+	}
+	return nil
 }
 
 type PlanningInput struct {
@@ -251,6 +296,45 @@ func dedupeRoles(in []RoleSpec) []RoleSpec {
 }
 
 func roleSpec(role string) RoleSpec {
+	spec := roleSpecTemplate(role)
+	spec.Required = role == RoleProductManager || role == RoleQAEngineer
+	spec.Authority = defaultRoleAuthority(role)
+	return spec
+}
+
+func defaultRoleAuthority(role string) RoleAuthorityBoundary {
+	boundary := RoleAuthorityBoundary{CanExecuteShell: true, CanMutateRepo: true}
+	switch role {
+	case RoleProductManager:
+		boundary.AllowedWriteGlobs = []string{"docs/PRD.md", "docs/ROADMAP.md"}
+		boundary.CanExecuteShell, boundary.CanMutateRepo = false, false
+	case RoleSolutionArchitect:
+		boundary.AllowedWriteGlobs = []string{"docs/ARCHITECTURE.md", "docs/architecture/**"}
+		boundary.CanExecuteShell = false
+	case RoleFrontendEngineer:
+		boundary.AllowedWriteGlobs = []string{"apps/web/**", "apps/desktop/**", "packages/ui/**", "packages/views/**", "packages/core/**"}
+	case RoleBackendEngineer:
+		boundary.AllowedWriteGlobs = []string{"server/**", "packages/core/**"}
+	case RoleFullstackEngineer:
+		boundary.AllowedWriteGlobs = []string{"apps/web/**", "apps/desktop/**", "packages/ui/**", "packages/views/**", "packages/core/**", "server/**"}
+	case RoleMobileEngineer:
+		boundary.AllowedWriteGlobs = []string{"apps/mobile/**", "packages/core/**"}
+	case RoleCodeReviewer:
+		boundary.AllowedWriteGlobs = []string{}
+		boundary.CanExecuteShell, boundary.CanMutateRepo = false, false
+	case RoleQAEngineer:
+		boundary.AllowedWriteGlobs = []string{"e2e/**", "**/*.test.*", "*_test.go"}
+		boundary.CanApproveQA = true
+	case RoleDocumentationAgent:
+		boundary.AllowedWriteGlobs = []string{"docs/**", "README.md", "CHANGELOG.md"}
+		boundary.CanExecuteShell = false
+	default:
+		boundary.CanExecuteShell, boundary.CanMutateRepo = false, false
+	}
+	return boundary
+}
+
+func roleSpecTemplate(role string) RoleSpec {
 	switch role {
 	case RoleProductManager:
 		return RoleSpec{
@@ -299,6 +383,12 @@ func roleSpec(role string) RoleSpec {
 			Role: role, Family: "qa", DisplayName: "QA Engineer", Capabilities: []string{"testing", "regression", "quality_assurance"},
 			Description:  "Owns verification strategy, regression coverage and release confidence.",
 			Instructions: "Act as the project's QA Engineer. Verify behavior against acceptance criteria, identify regressions and improve automated test coverage where appropriate. Report reproducible failures with evidence.",
+		}
+	case RoleDocumentationAgent:
+		return RoleSpec{
+			Role: role, Family: "documentation", DisplayName: "Documentation Agent", Capabilities: []string{"documentation", "technical_writing"},
+			Description:  "Keeps project documentation aligned with approved implementation and architecture.",
+			Instructions: "Document approved decisions and completed work. Do not change product scope or approval records.",
 		}
 	default:
 		return RoleSpec{Role: role, Family: "engineering", DisplayName: role, Description: role, Instructions: "Perform the assigned project role and follow the issue acceptance criteria."}

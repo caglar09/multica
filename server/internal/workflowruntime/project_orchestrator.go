@@ -1620,6 +1620,13 @@ func (r *Runtime) processProjectSchedulingForProject(
 	if goalDriftBlocked {
 		return nil
 	}
+	epicMemoryPending, err := r.enqueueEpicMemoryCheckpoints(ctx, workspaceID, projectID)
+	if err != nil {
+		return fmt.Errorf("queue completed Epic memory checkpoint: %w", err)
+	}
+	if epicMemoryPending {
+		return nil
+	}
 
 	ready, err := r.projectStore.ListReadyNodes(ctx, workspaceID, projectID, 20)
 	if err != nil {
@@ -1964,8 +1971,9 @@ func (r *Runtime) canonicalGoalReviewContextForNode(
 		return goalReviewContext{}, errors.New("canonical project review context is unavailable")
 	}
 	var planSpecificationRevisionID pgtype.UUID
+	var requirementIDsJSON []byte
 	err := r.pool.QueryRow(ctx, `
-		SELECT p.specification_revision_id
+		SELECT p.specification_revision_id, n.requirement_ids
 		FROM autonomous_project_plan_node n
 		JOIN autonomous_project_plan p ON p.id=n.plan_id
 		WHERE n.id=$1::uuid AND n.workspace_id=$2 AND n.project_id=$3
@@ -1973,7 +1981,7 @@ func (r *Runtime) canonicalGoalReviewContextForNode(
 		  AND autonomous_project_plan_executable(p.id)
 		ORDER BY p.revision DESC
 		LIMIT 1
-	`, nodeID, workspaceID, projectID).Scan(&planSpecificationRevisionID)
+	`, nodeID, workspaceID, projectID).Scan(&planSpecificationRevisionID, &requirementIDsJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return goalReviewContext{}, errors.New("active plan node with a specification revision was not found")
 	}
@@ -1994,7 +2002,17 @@ func (r *Runtime) canonicalGoalReviewContextForNode(
 	if util.UUIDToString(planSpecificationRevisionID) != revision.ID {
 		return goalReviewContext{}, fmt.Errorf("plan specification revision %s is stale; current revision is %s", util.UUIDToString(planSpecificationRevisionID), revision.ID)
 	}
-	return canonicalGoalReviewContext(revision.Specification)
+	context, err := canonicalGoalReviewContext(revision.Specification)
+	if err != nil {
+		return goalReviewContext{}, err
+	}
+	var requirementIDs []string
+	if len(requirementIDsJSON) > 0 {
+		if err := json.Unmarshal(requirementIDsJSON, &requirementIDs); err != nil {
+			return goalReviewContext{}, fmt.Errorf("decode plan node requirement IDs: %w", err)
+		}
+	}
+	return scopeGoalReviewContext(context, requirementIDs)
 }
 
 func (r *Runtime) ensureCanonicalProjectReviewContext(ctx context.Context, issue db.Issue) (db.Issue, error) {
@@ -2012,9 +2030,6 @@ func (r *Runtime) ensureCanonicalProjectReviewContext(ctx context.Context, issue
 		return issue, nil
 	}
 	const marker = "Canonical project review context (authoritative):\n"
-	if strings.Contains(issue.Description.String, marker) {
-		return issue, nil
-	}
 	goalContext, err := r.canonicalGoalReviewContextForNode(
 		ctx, issue.WorkspaceID, issue.ProjectID, util.UUIDToString(quality.NodeID),
 	)
@@ -2025,7 +2040,17 @@ func (r *Runtime) ensureCanonicalProjectReviewContext(ctx context.Context, issue
 	if err != nil {
 		return db.Issue{}, err
 	}
-	description := strings.TrimRight(issue.Description.String, "\n") + "\n\n" + marker + text
+	baseDescription := strings.TrimRight(issue.Description.String, "\n")
+	if markerIndex := strings.Index(baseDescription, marker); markerIndex >= 0 {
+		baseDescription = strings.TrimRight(baseDescription[:markerIndex], "\n")
+	}
+	description := marker + text
+	if baseDescription != "" {
+		description = baseDescription + "\n\n" + description
+	}
+	if description == issue.Description.String {
+		return issue, nil
+	}
 	expectedRevision := issue.Revision
 	updated, err := r.issueSvc.UpdateContent(ctx, issue, service.IssueContentPatch{
 		Description:      &description,
@@ -2057,7 +2082,33 @@ func (r *Runtime) validateProjectReview(ctx context.Context, issue db.Issue, ver
 	if err != nil {
 		return err
 	}
-	return validateGoalDriftReview(verdict, goalContext.requirementIDs())
+	if err := validateGoalDriftReview(verdict, goalContext.requirementIDs()); err != nil {
+		return err
+	}
+	criteria, err := r.loadNodeAcceptanceCriteria(ctx, issue.WorkspaceID, issue.ProjectID, quality.NodeID)
+	if err != nil {
+		return fmt.Errorf("load project review acceptance criteria: %w", err)
+	}
+	return validateReviewAcceptanceChecklist(verdict, criteria)
+}
+
+func (r *Runtime) loadNodeAcceptanceCriteria(
+	ctx context.Context,
+	workspaceID, projectID, nodeID pgtype.UUID,
+) ([]string, error) {
+	var raw []byte
+	if err := r.pool.QueryRow(ctx, `
+		SELECT acceptance_criteria
+		FROM autonomous_project_plan_node
+		WHERE id=$1 AND workspace_id=$2 AND project_id=$3
+	`, nodeID, workspaceID, projectID).Scan(&raw); err != nil {
+		return nil, err
+	}
+	var criteria []string
+	if err := json.Unmarshal(raw, &criteria); err != nil {
+		return nil, fmt.Errorf("decode canonical acceptance criteria: %w", err)
+	}
+	return criteria, nil
 }
 
 func (r *Runtime) syncProjectNodeBoardState(
@@ -2349,12 +2400,14 @@ func (r *Runtime) ensurePredecessorBrainDecisionsCurrent(
 		return nil
 	}
 	rows, err := r.pool.Query(ctx, `
-		SELECT predecessor.id, predecessor.node_key, predecessor.status,
+		SELECT plan.id, predecessor.id, predecessor.node_key, predecessor.status, successor.kind,
 		       artifact.content ->> 'task_id', artifact.content -> 'result'
 		FROM autonomous_project_plan_edge edge
 		JOIN autonomous_project_plan plan ON plan.id=edge.plan_id
 		JOIN autonomous_project_plan_node predecessor
 		  ON predecessor.plan_id=edge.plan_id AND predecessor.node_key=edge.from_node_key
+		JOIN autonomous_project_plan_node successor
+		  ON successor.plan_id=edge.plan_id AND successor.node_key=edge.to_node_key
 		LEFT JOIN autonomous_project_artifact artifact
 		  ON artifact.plan_id=edge.plan_id AND artifact.node_id=predecessor.id
 		 AND artifact.status='active'
@@ -2369,16 +2422,18 @@ func (r *Runtime) ensurePredecessorBrainDecisionsCurrent(
 		return fmt.Errorf("load predecessor decision artifacts: %w", err)
 	}
 	type predecessorArtifact struct {
-		nodeID  pgtype.UUID
-		nodeKey string
-		status  string
-		taskID  string
-		result  []byte
+		planID        pgtype.UUID
+		nodeID        pgtype.UUID
+		nodeKey       string
+		status        string
+		successorKind string
+		taskID        string
+		result        []byte
 	}
 	artifacts := make([]predecessorArtifact, 0)
 	for rows.Next() {
 		var artifact predecessorArtifact
-		if err := rows.Scan(&artifact.nodeID, &artifact.nodeKey, &artifact.status, &artifact.taskID, &artifact.result); err != nil {
+		if err := rows.Scan(&artifact.planID, &artifact.nodeID, &artifact.nodeKey, &artifact.status, &artifact.successorKind, &artifact.taskID, &artifact.result); err != nil {
 			rows.Close()
 			return err
 		}
@@ -2391,7 +2446,20 @@ func (r *Runtime) ensurePredecessorBrainDecisionsCurrent(
 	rows.Close()
 	for _, artifact := range artifacts {
 		if artifact.status != "completed" {
-			return fmt.Errorf("dependent project node %q is blocked until predecessor %q is completed", nodeKey, artifact.nodeKey)
+			canReview := artifact.status == "verification" &&
+				artifact.successorKind == string(projectorchestration.NodeReview) && r.projectStore != nil
+			if canReview {
+				var err error
+				canReview, err = r.projectStore.CanStartReviewFromVerification(
+					ctx, workspaceID, projectID, artifact.planID, artifact.nodeID, nodeKey,
+				)
+				if err != nil {
+					return fmt.Errorf("verify reviewable predecessor change set: %w", err)
+				}
+			}
+			if !canReview {
+				return fmt.Errorf("dependent project node %q is blocked until predecessor %q is completed", nodeKey, artifact.nodeKey)
+			}
 		}
 		if strings.TrimSpace(artifact.taskID) == "" {
 			continue
@@ -3426,12 +3494,7 @@ func (r *Runtime) startMaterializedNode(
 		}
 		return nil
 	}
-	handoff := fmt.Sprintf(
-		"Autonomous project stage %s (%s). Complete the stage against the issue acceptance criteria. "+
-			"Do not create or dispatch follow-up work and do not manage dependency state; the Project OS scheduler owns orchestration. "+
-			"Your FINAL response must be exactly one JSON object with keys: summary (string), decisions (string[]), artifacts ({type,ref,description}[]), changed_files (string[]), commit_sha (string), diff (string), tests ({name,status,evidence}[] where status is passed|failed|skipped|not_run), findings ({id,severity,category,description,evidence,blocking}[]), risks (string[]), blockers (string[]). No markdown fence or surrounding prose.",
-		node.Kind, node.Key,
-	)
+	handoff := projectDirectTaskHandoff(node.Kind, node.Key)
 	_, err = r.taskSvc.EnqueueTaskForWorkflow(ctx, updated, agentID, accountableID, handoff)
 	if errors.Is(err, service.ErrDuplicatePendingTask) {
 		return nil
@@ -3446,6 +3509,20 @@ func projectNodeUsesIssueWorkflow(kind projectorchestration.NodeKind) bool {
 	default:
 		return false
 	}
+}
+
+func projectDirectTaskHandoff(kind projectorchestration.NodeKind, nodeKey string) string {
+	stage := fmt.Sprintf(
+		"Autonomous project stage %s (%s). Complete the stage against the issue acceptance criteria. "+
+			"Do not create or dispatch follow-up work and do not manage dependency state; the Project OS scheduler owns orchestration. ",
+		kind, nodeKey,
+	)
+	if kind == projectorchestration.NodeReview {
+		return stage +
+			"Your FINAL response must be exactly one JSON object with no extra keys: verdict (approved|changes_requested), summary (non-empty string), goal_alignment_score (integer 0-100), goal_alignment_rationale (non-empty string), requirement_attestations (string[]), acceptance_criteria_checklist ({criterion:string,passed:boolean,proof_ref?:string}[]), findings ({id,severity,category,description,evidence,blocking,lifecycle?}[]). Copy each requirement_attestations entry exactly from the authoritative canonical review context as a bare canonical ID (for example, \"REQ-1\" or \"REQ-5\"); include only the ID, with no colon, description, or explanatory prose. goal_alignment_score, goal_alignment_rationale, and requirement_attestations are an all-or-none optional group: provide all three together or omit all three. Finding severity must be low|medium|high|critical and category must be lower_snake_case. An approved verdict must have no blocking findings; changes_requested must have at least one blocking finding. No markdown fence or surrounding prose."
+	}
+	return stage +
+		"Your FINAL response must be exactly one JSON object with keys: summary (string), decisions (string[]), artifacts ({type,ref,description}[]), changed_files (string[]), commit_sha (string), diff (string), tests ({name,status,evidence}[] where status is passed|failed|skipped|not_run), findings ({id,severity,category,description,evidence,blocking}[]), risks (string[]), blockers (string[]). No markdown fence or surrounding prose."
 }
 
 func projectNodePriority(priority int) string {
@@ -4126,6 +4203,7 @@ func (r *Runtime) recordProjectTaskArtifact(ctx context.Context, task db.AgentTa
 	validationError := ""
 	var changeSet *projectorchestration.TaskCommit
 	var handoff implementationHandoffOutput
+	var guardrailProof *projectorchestration.GuardrailVerification
 	changeSetMetadataError := ""
 	if !valid {
 		validationError = "task result is empty"
@@ -4144,6 +4222,12 @@ func (r *Runtime) recordProjectTaskArtifact(ctx context.Context, task db.AgentTa
 			} else if goalErr := validateGoalDriftReview(verdict, goalContext.requirementIDs()); goalErr != nil {
 				valid = false
 				validationError = goalErr.Error()
+			} else if criteria, criteriaErr := r.loadNodeAcceptanceCriteria(ctx, issue.WorkspaceID, issue.ProjectID, nodeID); criteriaErr != nil {
+				valid = false
+				validationError = fmt.Errorf("load project review acceptance criteria: %w", criteriaErr).Error()
+			} else if criteriaErr := validateReviewAcceptanceChecklist(verdict, criteria); criteriaErr != nil {
+				valid = false
+				validationError = criteriaErr.Error()
 			}
 		}
 	} else if projectorchestration.NodeKind(kind) == projectorchestration.NodeQA {
@@ -4173,6 +4257,15 @@ func (r *Runtime) recordProjectTaskArtifact(ctx context.Context, task db.AgentTa
 			valid = false
 			validationError = changeSetMetadataError
 		}
+		if valid && changeSet != nil {
+			if err := r.verifyProjectTaskWriteBoundary(ctx, issue, task.AgentID, *changeSet, handoff.GuardrailCheck); err != nil {
+				valid = false
+				validationError = err.Error()
+				changeSetMetadataError = validationError
+			} else {
+				guardrailProof = handoff.GuardrailCheck
+			}
+		}
 	}
 
 	artifactPayload := map[string]any{
@@ -4181,6 +4274,9 @@ func (r *Runtime) recordProjectTaskArtifact(ctx context.Context, task db.AgentTa
 		"issue_id":      util.UUIDToString(issue.ID),
 		"spec_revision": specRevision,
 		"result":        taskResult,
+	}
+	if guardrailProof != nil {
+		artifactPayload["guardrail_check"] = guardrailProof
 	}
 	content, _ := json.Marshal(artifactPayload)
 	var synchronousDecisions []projectorchestration.SynchronousBrainDecision

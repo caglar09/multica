@@ -2385,6 +2385,30 @@ func TestCodexStartOrResumeThreadStartsFresh(t *testing.T) {
 	}
 }
 
+func TestCodexStartOrResumeThreadAppliesReadOnlySandboxToStart(t *testing.T) {
+	t.Parallel()
+
+	c, fs, _ := newTestCodexClient(t)
+	wait := drainRPCScript(t, c, fs, []rpcResponse{{
+		method: "thread/start",
+		result: json.RawMessage(`{"thread":{"id":"thr_read_only"}}`),
+		assertFn: func(t *testing.T, params map[string]any) {
+			if params["sandbox"] != "read-only" {
+				t.Errorf("sandbox = %v, want read-only", params["sandbox"])
+			}
+		},
+	}})
+	defer wait()
+
+	if _, resumed, err := c.startOrResumeThread(
+		context.Background(), ExecOptions{Cwd: "/work", ReadOnly: true}, slog.Default(),
+	); err != nil {
+		t.Fatalf("startOrResumeThread: %v", err)
+	} else if resumed {
+		t.Fatal("resumed = true, want fresh thread")
+	}
+}
+
 func TestCodexStartOrResumeThreadSetsNameOnFreshThread(t *testing.T) {
 	t.Parallel()
 
@@ -2500,6 +2524,30 @@ func TestCodexStartOrResumeThreadResumesPriorThread(t *testing.T) {
 	}
 	if !resumed {
 		t.Error("expected resumed=true when thread/resume succeeded")
+	}
+}
+
+func TestCodexStartOrResumeThreadAppliesReadOnlySandboxToResume(t *testing.T) {
+	t.Parallel()
+
+	c, fs, _ := newTestCodexClient(t)
+	wait := drainRPCScript(t, c, fs, []rpcResponse{{
+		method: "thread/resume",
+		result: json.RawMessage(`{"thread":{"id":"thr_prior"}}`),
+		assertFn: func(t *testing.T, params map[string]any) {
+			if params["sandbox"] != "read-only" {
+				t.Errorf("sandbox = %v, want read-only", params["sandbox"])
+			}
+		},
+	}})
+	defer wait()
+
+	if _, resumed, err := c.startOrResumeThread(
+		context.Background(), ExecOptions{Cwd: "/work", ResumeSessionID: "thr_prior", ReadOnly: true}, slog.Default(),
+	); err != nil {
+		t.Fatalf("startOrResumeThread: %v", err)
+	} else if !resumed {
+		t.Fatal("resumed = false, want prior thread")
 	}
 }
 
@@ -4905,17 +4953,20 @@ func TestBuildCodexArgsExtraArgsBeforeCustomArgsAndFiltersBoth(t *testing.T) {
 	}
 }
 
-func TestBuildCodexArgsReadOnlyCannotBeOverridden(t *testing.T) {
+func TestBuildCodexArgsReadOnlyDoesNotPassUnsupportedSandboxFlag(t *testing.T) {
 	args := buildCodexArgs(ExecOptions{
 		ReadOnly:   true,
-		CustomArgs: []string{"--sandbox", "workspace-write"},
+		CustomArgs: []string{"--sandbox", "workspace-write", "--sandbox=workspace-write"},
 	}, slog.Default())
-	for index := 0; index+1 < len(args); index++ {
-		if args[index] == "--sandbox" && args[index+1] == "read-only" {
-			return
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "--sandbox") {
+			t.Fatalf("app-server argv must not contain CLI sandbox flags: %v", args)
 		}
 	}
-	t.Fatalf("read-only policy was not appended to Codex args: %v", args)
+	want := []string{"app-server", "--listen", "stdio://"}
+	if !reflect.DeepEqual(args, want) {
+		t.Fatalf("buildCodexArgs = %v, want %v", args, want)
+	}
 }
 
 func TestBuildCodexArgsExplicitFastOverridesLowerPriorityDisable(t *testing.T) {

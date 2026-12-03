@@ -165,6 +165,7 @@
       "kind_reference": "Reference",
       "kind_note": "Note",
       "document_title": "Document title",
+      "default_prd_title": "Product requirements",
       "remove_document": "Remove knowledge document",
       "document_content_placeholder": "Paste requirements, decisions, contracts, constraints, or reference material…",
       "add_knowledge_prompt": "Add PRD, architecture, API spec, or reference",

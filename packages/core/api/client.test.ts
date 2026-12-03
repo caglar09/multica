@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAuthStore } from "../auth";
 import { configStore } from "../config";
-import type { StorageAdapter, User } from "../types";
+import type { AutonomousProjectPlanSnapshot, StorageAdapter, User } from "../types";
 import { ApiClient, ApiError, CHAT_DRAFT_RESTORE_CAPABILITY, clientErrorMessage } from "./client";
 import { EMPTY_PLUGIN_PACKAGE_LIST, EMPTY_PLUGIN_PREVIEW, EMPTY_PLUGIN_SURFACE_LAUNCH } from "./schemas";
 
@@ -22,6 +22,37 @@ describe("ApiClient status reorder", () => {
       category: "started", ids: ["review", "qa", "progress"], include_system: true,
     });
     expect(result.statuses).toEqual([]);
+  });
+});
+
+describe("ApiClient autonomous project scoping approval", () => {
+  it("posts the reviewed specification and parses the approved revision", async () => {
+    const specification = {
+      goal: "Ship a searchable catalog",
+      summary: "A focused catalog MVP",
+      requirements: [{ id: "REQ-1", text: "Search books", rationale: "Core outcome", source: "brief" }],
+      non_functional_requirements: ["Search completes within two seconds."],
+      constraints: [],
+      non_goals: [],
+      definition_of_done: ["Search returns matching books."],
+      acceptance_expectations: [],
+    };
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      approved: true,
+      specification_revision_id: "spec-revision-1",
+      specification_revision: 1,
+      specification_digest: "a".repeat(64),
+    }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+
+    const result = await client.approveProjectAutonomousScoping("project-1", specification);
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://api.example.test/api/projects/project-1/autonomous/scoping/approve",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ specification }) }),
+    );
+    expect(result).toMatchObject({ approved: true, specification_revision: 1 });
   });
 });
 
@@ -152,6 +183,82 @@ describe("ApiClient autonomous project control snapshot", () => {
     );
     expect(approval).toEqual({ approved: true, plan_digest: digest, status: "active" });
   });
+
+  it("sends current draft digests on team and deliverable decisions", async () => {
+    const response = (payload: unknown) => new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response({
+        status: "processing", readiness_score: 90, missing_dimensions: [], turn_count: 2, questions: [],
+        pending_task_id: "task-1", session_id: "session-1", task_id: "task-1",
+      }))
+      .mockResolvedValueOnce(response({ updated: true, plan_digest: "fresh-plan-digest", revision: 4 }))
+      .mockResolvedValueOnce(response({ plan: { roles: [] }, selection_digest: "team-digest" }))
+      .mockResolvedValueOnce(response({ approved: true, status: "completed", evidence_digest: "evidence-1" }))
+      .mockResolvedValueOnce(response({ rejected: true, status: "revision_requested", evidence_digest: "evidence-2" }))
+      .mockResolvedValueOnce(response({ provisioning: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+
+    const scoping = await client.advanceProjectAutonomousScoping("project-1", "No external services");
+    const plan: AutonomousProjectPlanSnapshot = {
+      id: "plan-1", revision: 3, goal: "Goal", status: "awaiting_approval", plan_digest: "old-digest",
+      approved_at: null, approved_by: null, planner_name: "planner", planner_model: null,
+      specification: {}, policy: {}, nodes: [{
+        id: "node-1", key: "node-one", is_epic: false, parent_epic_key: null, kind: "implementation",
+        title: "Implement", description: "Implementation details", status: "pending", priority: 1, risk: "high",
+        required_role_family: "engineering", required_capabilities: ["typescript"],
+        assigned_role: null, assigned_agent_id: null, materialized_issue_id: null, attempt: 0,
+        max_attempts: 4, blocked_category: null, blocked_reason: null, issue_status: null, workflow_state: null,
+        acceptance_criteria: ["Works"], requirement_ids: ["REQ-1"], updated_at: "",
+      }], edges: [{ from: "node-one", to: "node-two", type: "artifact", required_artifact_type: "build" }], updated_at: "",
+    };
+    const updatedPlan = await client.updateProjectAutonomousPlanDraft("project-1", plan);
+    const team = await client.updateProjectAutonomousTeamDraft("project-1", { roles: [] });
+    expect(team.selection_digest).toBe("team-digest");
+    await client.decideAutonomousProjectDeliverable("project-1", "node-1", "approve", "evidence-1");
+    await client.decideAutonomousProjectDeliverable("project-1", "node-2", "reject", "evidence-2", "Add a regression check");
+    await client.confirmProjectAutonomousTeam("project-1", [], "team-digest");
+
+    expect(scoping).toMatchObject({
+      readiness_score: 90,
+      status: "processing",
+      pending_task_id: "task-1",
+      session_id: "session-1",
+      task_id: "task-1",
+    });
+    expect(updatedPlan).toEqual({ updated: true, plan_digest: "fresh-plan-digest", revision: 4 });
+    expect(fetchMock.mock.calls[0]?.[1]).toEqual(expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ message: "No external services" }),
+    }));
+    expect(fetchMock.mock.calls[1]?.[1]).toEqual(expect.objectContaining({
+      method: "PATCH",
+      body: JSON.stringify({
+        plan_digest: "old-digest",
+        nodes: plan.nodes,
+        edges: plan.edges,
+      }),
+    }));
+    expect(fetchMock.mock.calls[2]?.[1]).toEqual(expect.objectContaining({
+      method: "PUT",
+      body: JSON.stringify({ plan: { roles: [] } }),
+    }));
+    expect(fetchMock.mock.calls[3]?.[1]).toEqual(expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ evidence_digest: "evidence-1" }),
+    }));
+    expect(fetchMock.mock.calls[4]?.[1]).toEqual(expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ evidence_digest: "evidence-2", rationale: "Add a regression check" }),
+    }));
+    expect(fetchMock.mock.calls[5]?.[1]).toEqual(expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ assignments: [], selection_digest: "team-digest" }),
+    }));
+  });
 });
 
 describe("ApiClient project specification approval", () => {
@@ -209,6 +316,75 @@ describe("ApiClient project specification approval", () => {
       specification_revision: 0,
       specification_digest: "",
     });
+  });
+});
+
+describe("ApiClient autonomous document sync inbox", () => {
+  it("loads only the project document sync summary for compact status views", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      sync: {
+        status: "syncing",
+        pending_outbox: 1,
+        pending_inbox: 2,
+        documents: [{ daemon_id: "daemon-1", path: "docs/PRD.md", status: "pending", updated_at: "2026-11-04T00:00:00Z" }],
+      },
+    }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+
+    const response = await client.getProjectAutonomousDocSyncStatus("project-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://api.example.test/api/projects/project-1/autonomous/doc-sync/status",
+      expect.objectContaining({ credentials: "include" }),
+    );
+    expect(response.sync).toMatchObject({ status: "syncing", pending_outbox: 1, pending_inbox: 2 });
+  });
+
+  it("loads review suggestions and explicit synchronization conflicts", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      items: [{
+        id: 1, path: "docs/PRD.md", content: "Draft", digest: "draft", previous_digest: "base",
+        status: "awaiting_approval", observed_at: "2026-11-04T00:00:00Z",
+      }],
+      conflicts: [{
+        daemon_id: "daemon-1", path: "docs/ARCHITECTURE.md",
+        details: { attempted_digest: "new", current_digest: "old" }, updated_at: "2026-11-04T00:01:00Z",
+      }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+
+    const inbox = await client.getProjectAutonomousDocSyncInbox("project-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://api.example.test/api/projects/project-1/autonomous/doc-sync/inbox",
+      expect.objectContaining({ credentials: "include" }),
+    );
+    expect(inbox.items[0]).toMatchObject({ path: "docs/PRD.md", status: "awaiting_approval" });
+    expect(inbox.conflicts[0]).toMatchObject({ path: "docs/ARCHITECTURE.md", details: { current_digest: "old" } });
+  });
+
+  it("posts a digest-bound document review decision", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: "rejected" }), {
+      status: 200, headers: { "Content-Type": "application/json" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+
+    const response = await client.reviewProjectAutonomousDocSyncInbox("project-1", 7, {
+      decision: "reject",
+      content_digest: "a".repeat(64),
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://api.example.test/api/projects/project-1/autonomous/doc-sync/inbox/7/review",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ decision: "reject", content_digest: "a".repeat(64) }),
+      }),
+    );
+    expect(response.status).toBe("rejected");
   });
 });
 

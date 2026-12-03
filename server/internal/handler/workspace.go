@@ -1371,6 +1371,21 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 			run:  func() error { return qtx.DeleteWorkspaceAutonomousChildren(ctx, requester.WorkspaceID) },
 		},
 		{
+			name: "delete autonomous document sync data",
+			run: func() error {
+				_, err := tx.Exec(ctx, `DELETE FROM autonomous_project_doc_sync_inbox WHERE workspace_id=$1`, requester.WorkspaceID)
+				if err != nil {
+					return err
+				}
+				_, err = tx.Exec(ctx, `DELETE FROM autonomous_project_doc_sync_state WHERE workspace_id=$1`, requester.WorkspaceID)
+				if err != nil {
+					return err
+				}
+				_, err = tx.Exec(ctx, `DELETE FROM autonomous_project_doc_sync_outbox WHERE workspace_id=$1`, requester.WorkspaceID)
+				return err
+			},
+		},
+		{
 			name: "delete autonomous change requests",
 			run:  func() error { return qtx.DeleteWorkspaceAutonomousProjectChangeRequests(ctx, requester.WorkspaceID) },
 		},

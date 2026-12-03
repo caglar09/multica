@@ -381,9 +381,12 @@ func TestMergeQueueRequiresApprovedReviewResult(t *testing.T) {
 		want bool
 	}{
 		{name: "approved", json: `{"verdict":"approved","summary":"Reviewed","findings":[]}`, want: true},
+		{name: "approved in worktree result envelope", json: `{"output":"{\"verdict\":\"approved\",\"summary\":\"Reviewed\",\"findings\":[]}","worktree_path":"/tmp/review"}`, want: true},
 		{name: "changes requested", json: `{"verdict":"changes_requested","summary":"Fix required","findings":[{"blocking":true}]}`},
+		{name: "changes requested in worktree result envelope", json: `{"output":"{\"verdict\":\"changes_requested\",\"summary\":\"Fix required\",\"findings\":[{\"blocking\":true}]}","worktree_path":"/tmp/review"}`},
 		{name: "approved with blocking finding", json: `{"verdict":"approved","summary":"Reviewed","findings":[{"blocking":true}]}`},
 		{name: "missing summary", json: `{"verdict":"approved","findings":[]}`},
+		{name: "malformed envelope output", json: `{"output":"not-json","worktree_path":"/tmp/review"}`},
 		{name: "malformed", json: `not-json`},
 	}
 	for _, tt := range tests {

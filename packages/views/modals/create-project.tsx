@@ -189,13 +189,21 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
   const [autonomous, setAutonomous] = useState(false);
   const [autonomyLevel, setAutonomyLevel] =
     useState<ProjectAutonomyLevel>("development");
+  const autonomyLevelLabel =
+    autonomyLevel === "assisted"
+      ? t(($) => $.create_project.bootstrap.level_assisted)
+      : autonomyLevel === "development"
+        ? t(($) => $.create_project.bootstrap.level_development)
+        : autonomyLevel === "delivery"
+          ? t(($) => $.create_project.bootstrap.level_delivery)
+          : t(($) => $.create_project.bootstrap.level_closed_loop);
   const [bootstrapBrief, setBootstrapBrief] = useState("");
   const [bootstrapKnowledge, setBootstrapKnowledge] = useState<
     ProjectBootstrapKnowledgeItem[]
   >([
     {
       kind: "prd",
-      title: "Product requirements",
+      title: t(($) => $.create_project.bootstrap.default_prd_title),
       content: "",
     },
   ]);
@@ -657,7 +665,7 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
                   </p>
                 </div>
                 <span className="rounded-full border px-2 py-0.5 text-[11px] text-muted-foreground">
-                  {autonomyLevel.replace("_", " ")}
+                  {autonomyLevelLabel}
                 </span>
               </div>
 
@@ -847,14 +855,7 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
                   <span>
                     {autonomous
                       ? t(($) => $.create_project.bootstrap.autonomy_level, {
-                          level:
-                            autonomyLevel === "assisted"
-                              ? t(($) => $.create_project.bootstrap.level_assisted)
-                              : autonomyLevel === "development"
-                                ? t(($) => $.create_project.bootstrap.level_development)
-                                : autonomyLevel === "delivery"
-                                  ? t(($) => $.create_project.bootstrap.level_delivery)
-                                  : t(($) => $.create_project.bootstrap.level_closed_loop),
+                          level: autonomyLevelLabel,
                         })
                       : t(($) => $.create_project.bootstrap.standard_project)}
                   </span>

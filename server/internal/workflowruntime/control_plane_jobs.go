@@ -22,6 +22,7 @@ const (
 	controlPlaneJobTeamReplan     = "team_replan"
 	controlPlaneJobProjectPlanner = "project_planner"
 	controlPlaneJobBrainLearning  = "brain_learning"
+	controlPlaneJobEpicMemory     = "epic_memory_checkpoint"
 	controlPlaneJobQualityGate    = "quality_gate"
 	controlPlaneJobGoalDriftAudit = "goal_drift_audit"
 	controlPlaneJobImpactAnalysis = "impact_analysis"
@@ -58,6 +59,15 @@ type teamReplanJobPayload struct {
 type brainLearningJobPayload struct {
 	TaskID   string          `json:"task_id"`
 	Evidence json.RawMessage `json:"evidence"`
+}
+
+type epicMemoryCheckpointJobPayload struct {
+	PlanID                  string `json:"plan_id"`
+	PlanRevision            int64  `json:"plan_revision"`
+	PlanDigest              string `json:"plan_digest"`
+	SpecificationRevisionID string `json:"specification_revision_id"`
+	EpicNodeID              string `json:"epic_node_id"`
+	EpicKey                 string `json:"epic_key"`
 }
 
 type qualityGateJobPayload struct {
@@ -403,6 +413,9 @@ func (r *Runtime) handleControlPlaneJob(ctx context.Context, job controlPlaneJob
 
 	case controlPlaneJobBrainLearning:
 		return r.executeBrainLearningJob(ctx, job)
+
+	case controlPlaneJobEpicMemory:
+		return r.executeEpicMemoryCheckpointJob(ctx, job)
 
 	case controlPlaneJobQualityGate:
 		return r.executeQualityGateJob(ctx, job)

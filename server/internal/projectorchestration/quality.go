@@ -3,6 +3,7 @@ package projectorchestration
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/multica-ai/multica/server/internal/util"
@@ -33,12 +34,19 @@ func ValidateQualityGatePass(request QualityGateRequest, result QualityGateResul
 	if browserQAErr != nil {
 		return fmt.Errorf("validate browser QA scenario: %w", browserQAErr)
 	}
-	if browserQAEnabled {
-		command = browserQACommand()
-	} else if request.ReleaseContract != nil {
-		command, err = releaseBuilderCommand(*request.ReleaseContract)
-	} else {
-		command, err = detectDaemonQualityCommand(request.WorktreePath, request.GateType, request.CommitSHA)
+	switch result.RunnerType {
+	case "webhook_oci":
+		command, err = qualityCommandFromResult(request, result)
+	case "daemon_oci":
+		if browserQAEnabled {
+			command = browserQACommand()
+		} else if request.ReleaseContract != nil {
+			command, err = releaseBuilderCommand(*request.ReleaseContract)
+		} else {
+			command, err = detectDaemonQualityCommand(request.WorktreePath, request.GateType, request.CommitSHA)
+		}
+	default:
+		return errors.New("quality gate result came from an unsupported runner")
 	}
 	if err != nil {
 		return fmt.Errorf("detect required quality command: %w", err)
@@ -116,6 +124,68 @@ func ValidateQualityGatePass(request QualityGateRequest, result QualityGateResul
 		return errors.New("quality gate result came from an unsupported runner")
 	}
 	return nil
+}
+
+func qualityCommandFromResult(request QualityGateRequest, result QualityGateResult) (daemonQualityCommand, error) {
+	image, _ := qualityEvidenceString(result.Evidence, "container_image")
+	if _, browserQAEnabled, err := browserQAScenarioFromArtifact(request.GateType, request.Artifact); err != nil {
+		return daemonQualityCommand{}, err
+	} else if browserQAEnabled {
+		if request.ReleaseContract != nil {
+			return daemonQualityCommand{}, errors.New("webhook quality request cannot combine browser QA and release building")
+		}
+		command := browserQACommand()
+		if result.ExecutedCommand != command.display || image != command.image {
+			return daemonQualityCommand{}, errors.New("webhook quality command is not allowlisted")
+		}
+		return command, nil
+	}
+	if request.ReleaseContract != nil {
+		command, err := releaseBuilderCommand(*request.ReleaseContract)
+		if err != nil || result.ExecutedCommand != command.display || image != command.image {
+			return daemonQualityCommand{}, errors.New("webhook release builder command is not allowlisted for the requested contract")
+		}
+		return command, nil
+	}
+	var goSuffix, nodeSuffix string
+	switch request.GateType {
+	case "unit_test", "integration_test", "acceptance":
+		goSuffix, nodeSuffix = "test -v ./...", "pnpm test"
+	case "build", "build_verification":
+		goSuffix, nodeSuffix = "build ./...", "pnpm run build"
+	case "lint":
+		goSuffix, nodeSuffix = "vet ./...", "pnpm lint"
+	default:
+		return daemonQualityCommand{}, errors.New("webhook quality gate type is unsupported")
+	}
+	if image == qualityGoImage {
+		if result.ExecutedCommand == "go "+goSuffix {
+			return daemonQualityCommand{project: string(projectGo), image: image, name: "go", args: strings.Fields(goSuffix), display: result.ExecutedCommand}, nil
+		}
+		if root, ok := qualityCommandModuleRoot(result.ExecutedCommand, "go -C ", " "+goSuffix); ok {
+			return daemonQualityCommand{project: string(projectGo), image: image, name: "go", args: append([]string{"-C", root}, strings.Fields(goSuffix)...), display: result.ExecutedCommand}, nil
+		}
+	}
+	if image == qualityNodeImage {
+		if result.ExecutedCommand == "corepack "+nodeSuffix {
+			return daemonQualityCommand{project: string(projectNode), image: image, name: "corepack", args: strings.Fields(nodeSuffix), display: result.ExecutedCommand}, nil
+		}
+		if root, ok := qualityCommandModuleRoot(result.ExecutedCommand, "corepack pnpm --dir ", " "+strings.TrimPrefix(nodeSuffix, "pnpm ")); ok {
+			return daemonQualityCommand{project: string(projectNode), image: image, name: "corepack", args: append([]string{"pnpm", "--dir", root}, strings.Fields(strings.TrimPrefix(nodeSuffix, "pnpm "))...), display: result.ExecutedCommand}, nil
+		}
+	}
+	return daemonQualityCommand{}, errors.New("webhook quality command is not allowlisted")
+}
+
+func qualityCommandModuleRoot(display, prefix, suffix string) (string, bool) {
+	if len(display) > 4096 || !strings.HasPrefix(display, prefix) || !strings.HasSuffix(display, suffix) {
+		return "", false
+	}
+	root := strings.TrimSuffix(strings.TrimPrefix(display, prefix), suffix)
+	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(root)))
+	return root, root != "" && strings.TrimSpace(root) == root && clean == root && root != "." &&
+		root != ".." && !strings.HasPrefix(root, "../") && !strings.HasPrefix(root, "/") &&
+		!strings.ContainsAny(root, "\x00\r\n\\")
 }
 
 func qualityResourceLimitsMatch(value any) bool {

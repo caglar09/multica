@@ -15,6 +15,36 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
+func TestQualityGateWebhookURLFailsClosedUnlessLocallyEnabled(t *testing.T) {
+	t.Setenv("MULTICA_AUTONOMOUS_QUALITY_GATE_WEBHOOK_URL", "")
+	t.Setenv("MULTICA_QUALITY_GATE_REPOSITORY_ROOT", "/repos")
+	t.Setenv("MULTICA_QUALITY_GATE_SCRATCH_ROOT", "/scratch")
+	t.Setenv("MULTICA_AUTONOMOUS_WEBHOOK_BEARER_TOKEN", "separate-secret")
+	for _, enabled := range []string{"", "false", "TRUE", "1"} {
+		t.Setenv("MULTICA_QUALITY_GATE_ENABLED", enabled)
+		if got := qualityGateWebhookURLFromEnv(); got != "" {
+			t.Errorf("enabled=%q produced URL %q; want fail-closed empty URL", enabled, got)
+		}
+		t.Setenv("MULTICA_AUTONOMOUS_QUALITY_GATE_WEBHOOK_URL", "http://quality-gate:8090/quality-gate")
+		if got := qualityGateWebhookURLFromEnv(); got != "" {
+			t.Errorf("enabled=%q with explicit local URL produced %q; want fail-closed empty URL", enabled, got)
+		}
+		t.Setenv("MULTICA_AUTONOMOUS_QUALITY_GATE_WEBHOOK_URL", "")
+	}
+	t.Setenv("MULTICA_QUALITY_GATE_ENABLED", "true")
+	if got := qualityGateWebhookURLFromEnv(); got != "http://quality-gate:8090/quality-gate" {
+		t.Fatalf("enabled=true URL = %q", got)
+	}
+	t.Setenv("MULTICA_QUALITY_GATE_SCRATCH_ROOT", "")
+	if got := qualityGateWebhookURLFromEnv(); got != "" {
+		t.Fatalf("missing scratch root produced URL %q", got)
+	}
+	t.Setenv("MULTICA_AUTONOMOUS_QUALITY_GATE_WEBHOOK_URL", "https://quality.example/gate")
+	if got := qualityGateWebhookURLFromEnv(); got != "https://quality.example/gate" {
+		t.Fatalf("explicit external webhook URL = %q", got)
+	}
+}
+
 func TestProjectPlanRestartRequiresApproval(t *testing.T) {
 	if err := projectPlanRestartApprovalError("awaiting_approval"); !errors.Is(err, projectorchestration.ErrPlanApprovalRequired) {
 		t.Fatalf("awaiting_approval restart error = %v, want approval-required", err)

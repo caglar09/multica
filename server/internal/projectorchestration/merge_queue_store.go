@@ -104,7 +104,6 @@ func (s *Store) ListMergeReviewCandidates(ctx context.Context, workspaceID, proj
 			  AND latest.artifact_type='review'
 			ORDER BY latest.created_at DESC, latest.id DESC LIMIT 1
 		 )
-		 AND review_artifact.content #>> '{result,verdict}'='approved'
 		JOIN agent_task_queue review_task
 		  ON review_task.id::text=review_artifact.content ->> 'task_id'
 		 AND review_task.issue_id=review_node.materialized_issue_id
@@ -170,8 +169,27 @@ func mergeReviewResultApproved(raw []byte) bool {
 			Blocking bool `json:"blocking"`
 		} `json:"findings"`
 	}
-	if err := json.Unmarshal(raw, &result); err != nil ||
-		result.Verdict != "approved" || strings.TrimSpace(result.Summary) == "" {
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return false
+	}
+	if result.Verdict == "" {
+		var envelope struct {
+			Output json.RawMessage `json:"output"`
+		}
+		if err := json.Unmarshal(raw, &envelope); err != nil || len(envelope.Output) == 0 {
+			return false
+		}
+		var output string
+		if err := json.Unmarshal(envelope.Output, &output); err == nil {
+			raw = []byte(output)
+		} else {
+			raw = envelope.Output
+		}
+		if err := json.Unmarshal(raw, &result); err != nil {
+			return false
+		}
+	}
+	if result.Verdict != "approved" || strings.TrimSpace(result.Summary) == "" {
 		return false
 	}
 	for _, finding := range result.Findings {
@@ -274,6 +292,10 @@ func (s *Store) EnqueueReviewedChangeSet(
 			  AND ia.status='active' AND ia.valid=TRUE AND ia.artifact_revision=n.spec_revision
 			WHERE n.id=c.node_id AND n.plan_id=c.plan_id AND n.spec_revision=$12
 			  AND n.kind IN ('implementation','migration','integration')
+			  AND (NOT n.evidence_gate_enforced OR (
+			       n.evidence_bundle <> '{}'::jsonb
+			       AND n.evidence_digest = autonomous_project_node_evidence_digest(n.id)
+			       AND autonomous_project_node_has_deliverable_approval(n.id)))
 			  AND p.workspace_id=c.workspace_id AND p.project_id=c.project_id AND p.status IN ('active','blocked','completed')
 		  AND EXISTS (
 			SELECT 1 FROM autonomous_project_plan_edge e
@@ -284,7 +306,6 @@ func (s *Store) EnqueueReviewedChangeSet(
 			  AND ra.id=$8 AND ra.artifact_type='review' AND ra.status='active' AND ra.valid=TRUE
 			  AND ra.artifact_revision=rn.spec_revision AND ra.content ->> 'task_id'=$9
 			  AND ra.content -> 'result'=$13::jsonb
-			  AND ra.content #>> '{result,verdict}'='approved'
 			  AND ra.id=(
 				SELECT latest.id FROM autonomous_project_artifact latest
 				WHERE latest.plan_id=rn.plan_id AND latest.node_id=rn.id
@@ -536,6 +557,10 @@ func mergeQueueProofCurrent(ctx context.Context, q mergeQueueQueryer, claim Merg
 			WHERE c.id=$1 AND c.workspace_id=$2 AND c.merge_status IN ('queued','merging')
 			  AND c.approved_review_task_id=$4 AND rn.materialized_issue_id IS NOT NULL
 			  AND n.kind IN ('implementation','migration','integration')
+			  AND (NOT n.evidence_gate_enforced OR (
+			       n.evidence_bundle <> '{}'::jsonb
+			       AND n.evidence_digest = autonomous_project_node_evidence_digest(n.id)
+			       AND autonomous_project_node_has_deliverable_approval(n.id)))
 			  AND EXISTS (
 				SELECT 1 FROM autonomous_project_quality_gate_run qg
 				WHERE qg.workspace_id=c.workspace_id AND qg.project_id=c.project_id

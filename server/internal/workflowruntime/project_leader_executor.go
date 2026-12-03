@@ -94,10 +94,30 @@ func (e *MikaProjectLeaderExecutor) ensureCarrier(ctx context.Context, workspace
 	return e.base.ensureProjectManagerCarrier(ctx, workspaceID, projectID)
 }
 
+// ProcessFailure releases a scoping turn only when the failed task still owns
+// its pending-task pointer. The user's draft and assessment remain available
+// for the next turn.
+func (e *MikaProjectLeaderExecutor) ProcessFailure(ctx context.Context, taskID pgtype.UUID) error {
+	if e == nil || e.base == nil || e.base.pool == nil || !taskID.Valid {
+		return nil
+	}
+	_, err := e.base.pool.Exec(ctx, `
+		UPDATE autonomous_project_scoping_state
+		SET pending_task_id = NULL,
+		    status = CASE WHEN status = 'processing' THEN 'needs_input' ELSE status END,
+		    updated_at = now()
+		WHERE pending_task_id = $1
+	`, taskID)
+	if err != nil {
+		return fmt.Errorf("clear failed project leader scoping task: %w", err)
+	}
+	return nil
+}
+
 // ProcessCompletion is called after the normal task completion transaction.
 // A malformed or non-proposal answer is visible in chat but cannot mutate the
 // project; a valid answer becomes an approval_required change request.
-func (e *MikaProjectLeaderExecutor) ProcessCompletion(ctx context.Context, taskID pgtype.UUID, result []byte) error {
+func (e *MikaProjectLeaderExecutor) ProcessCompletion(ctx context.Context, taskID pgtype.UUID, result []byte) (returnErr error) {
 	if e == nil || e.base == nil || e.base.pool == nil || !taskID.Valid {
 		return nil
 	}
@@ -116,6 +136,34 @@ func (e *MikaProjectLeaderExecutor) ProcessCompletion(ctx context.Context, taskI
 	if err != nil {
 		return err
 	}
+	tx, err := e.base.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	lockKey := "project-autonomous-scoping:" + util.UUIDToString(workspaceID) + ":" + util.UUIDToString(projectID)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, lockKey); err != nil {
+		return err
+	}
+	var pendingTaskID pgtype.UUID
+	if err := tx.QueryRow(ctx, `
+		SELECT pending_task_id
+		FROM autonomous_project_scoping_state
+		WHERE workspace_id=$1 AND project_id=$2
+	`, workspaceID, projectID).Scan(&pendingTaskID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if pendingTaskID.Valid && pendingTaskID != taskID {
+		return nil
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	defer func() {
+		if err := clearPendingProjectLeaderScopingTask(ctx, e.base.pool, workspaceID, projectID, taskID); err != nil && returnErr == nil {
+			returnErr = err
+		}
+	}()
 	var envelope struct {
 		Output string `json:"output"`
 	}
@@ -135,8 +183,16 @@ func (e *MikaProjectLeaderExecutor) ProcessCompletion(ctx context.Context, taskI
 	}
 	store := projectorchestration.NewStore(e.base.pool)
 	if response.SpecificationProposal != nil {
-		_, err := store.RecordProjectLeaderSpecificationProposal(ctx, workspaceID, projectID, *response.SpecificationProposal)
-		return err
+		proposal := *response.SpecificationProposal
+		assessment := projectorchestration.AssessScoping(proposal.Specification)
+		if !assessment.Ready {
+			return persistProjectLeaderScopingDraft(ctx, e.base.pool, workspaceID, projectID, proposal.Specification, assessment)
+		}
+		_, err := store.RecordProjectLeaderSpecificationProposal(ctx, workspaceID, projectID, proposal)
+		if err != nil {
+			return err
+		}
+		return persistProjectLeaderScopingDraft(ctx, e.base.pool, workspaceID, projectID, proposal.Specification, assessment)
 	}
 	if response.Proposal == nil {
 		return nil
@@ -147,6 +203,64 @@ func (e *MikaProjectLeaderExecutor) ProcessCompletion(ctx context.Context, taskI
 	}
 	_, err = store.ApplyProjectLeaderProposal(ctx, workspaceID, projectID, *response.Proposal, projectLeaderAgentName, model.String)
 	return err
+}
+
+func persistProjectLeaderScopingDraft(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	workspaceID, projectID pgtype.UUID,
+	specification projectorchestration.ProjectSpecification,
+	assessment projectorchestration.ScopingAssessment,
+) error {
+	specJSON, err := json.Marshal(specification)
+	if err != nil {
+		return fmt.Errorf("encode project leader scoping specification: %w", err)
+	}
+	missingJSON, err := json.Marshal(assessment.MissingDimensions)
+	if err != nil {
+		return fmt.Errorf("encode project leader scoping dimensions: %w", err)
+	}
+	questionsJSON, err := json.Marshal(assessment.Questions)
+	if err != nil {
+		return fmt.Errorf("encode project leader scoping questions: %w", err)
+	}
+	status := "needs_input"
+	if assessment.Ready {
+		status = "ready_for_approval"
+	}
+	_, err = pool.Exec(ctx, `
+		INSERT INTO autonomous_project_scoping_state (
+			workspace_id, project_id, readiness_score, missing_dimensions,
+			turn_count, draft_spec, questions, status, updated_at
+		)
+		VALUES ($1, $2, $3, $4, 0, $5, $6, $7, now())
+		ON CONFLICT (workspace_id, project_id) DO UPDATE
+		SET readiness_score = EXCLUDED.readiness_score,
+		    missing_dimensions = EXCLUDED.missing_dimensions,
+		    draft_spec = EXCLUDED.draft_spec,
+		    questions = EXCLUDED.questions,
+		    status = EXCLUDED.status,
+		    pending_task_id = NULL,
+		    updated_at = now()
+	`, workspaceID, projectID, assessment.ReadinessScore, missingJSON, specJSON, questionsJSON, status)
+	if err != nil {
+		return fmt.Errorf("persist project leader scoping specification: %w", err)
+	}
+	return nil
+}
+
+func clearPendingProjectLeaderScopingTask(ctx context.Context, pool *pgxpool.Pool, workspaceID, projectID, taskID pgtype.UUID) error {
+	_, err := pool.Exec(ctx, `
+		UPDATE autonomous_project_scoping_state
+		SET pending_task_id = NULL,
+		    status = CASE WHEN status = 'processing' THEN 'needs_input' ELSE status END,
+		    updated_at = now()
+		WHERE workspace_id=$1 AND project_id=$2 AND pending_task_id=$3
+	`, workspaceID, projectID, taskID)
+	if err != nil {
+		return fmt.Errorf("clear completed project leader scoping task: %w", err)
+	}
+	return nil
 }
 
 // ApproveChange atomically records approval and enqueues the existing durable

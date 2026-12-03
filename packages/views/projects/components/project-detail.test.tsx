@@ -1,6 +1,6 @@
 import React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Project } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
@@ -34,10 +34,20 @@ const mocks = vi.hoisted(() => ({
   projectCancelled: false,
   restartAutonomousWorkflow: vi.fn(),
   approveAutonomousPlan: vi.fn(),
+  approveAutonomousSpecification: vi.fn(),
+  rejectAutonomousSpecification: vi.fn(),
+  approveScopingDraft: vi.fn(),
   retryAutonomousAction: vi.fn(),
   rerunAutonomousIssue: vi.fn(),
 	officeViewProps: null as unknown,
 	startProjectPlanning: vi.fn(),
+	autonomousSnapshot: undefined as unknown,
+	autonomousSnapshotLoading: false,
+  docSyncStatus: null as null | "synced" | "syncing" | "conflict" | "failed" | "unknown",
+  withWorkingDirectory: false,
+	advanceScoping: vi.fn(),
+	sendChatMessage: vi.fn(),
+	cockpitViewProps: null as unknown,
   importProject: vi.fn(),
   syncProject: vi.fn(),
 }));
@@ -51,17 +61,22 @@ vi.mock("@multica/core/api", () => ({
 		typeof error.body?.code === "string" ? error.body.code : undefined,
   api: {
     getProjectLeaderChat: vi.fn(),
+	sendChatMessage: mocks.sendChatMessage,
   },
 }));
 
 vi.mock("@multica/core/projects", () => ({
   autonomousProjectOptions: () => ({ queryKey: ["autonomous-project"] }),
+  autonomousProjectDocSyncStatusOptions: () => ({ queryKey: ["doc-sync-status"] }),
   projectLeaderChangesOptions: () => ({ queryKey: ["project-leader-changes"] }),
   projectLeaderChatOptions: () => ({ queryKey: ["project-leader-chat"] }),
   useApproveProjectLeaderChange: () => ({ mutate: vi.fn(), isPending: false }),
   useRejectProjectLeaderChange: () => ({ mutate: vi.fn(), isPending: false }),
   useResolveAutonomousEscalation: () => ({ mutate: vi.fn(), isPending: false }),
   useConfirmAutonomousTeam: () => ({ mutate: vi.fn(), isPending: false }),
+  useUpdateAutonomousTeamDraft: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useUpdateAutonomousPlanDraft: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useDecideAutonomousDeliverable: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useStartAutonomousProjectPlanning: () => ({
     mutate: mocks.startProjectPlanning,
     isPending: false,
@@ -90,6 +105,22 @@ vi.mock("@multica/core/projects", () => ({
     mutate: mocks.approveAutonomousPlan,
     isPending: false,
   }),
+	useApproveAutonomousProjectSpecification: () => ({
+		mutate: mocks.approveAutonomousSpecification,
+		isPending: false,
+	}),
+	useApproveAutonomousProjectScoping: () => ({
+		mutateAsync: mocks.approveScopingDraft,
+		isPending: false,
+	}),
+	useRejectAutonomousProjectSpecification: () => ({
+		mutateAsync: mocks.rejectAutonomousSpecification,
+		isPending: false,
+	}),
+	useAdvanceAutonomousScoping: () => ({
+		mutateAsync: mocks.advanceScoping,
+		isPending: false,
+	}),
 	useRetryAutonomousAction: () => ({
 		mutate: mocks.retryAutonomousAction,
 		isPending: false,
@@ -122,10 +153,18 @@ vi.mock("@tanstack/react-query", () => ({
     mutate: vi.fn(),
     isPending: false,
   }),
-  useQuery: (options: { queryKey?: readonly unknown[] }) => {
+  useQuery: (options: { queryKey?: readonly unknown[]; enabled?: boolean }) => {
     switch (options.queryKey?.[0]) {
       case "project-detail":
-        return { data: PROJECT, isLoading: false };
+        return { data: mocks.withWorkingDirectory ? {
+          ...PROJECT,
+          working_directories: [{ path: "/repo", relative_path: "repo", daemon_id: "daemon-1", runtime_id: "runtime-1", task_id: "task-1", status: "ready" }],
+        } : PROJECT, isLoading: false };
+      case "doc-sync-status":
+        if (options.enabled === false) return { data: undefined, isLoading: false };
+        return mocks.docSyncStatus
+          ? { data: { sync: { status: mocks.docSyncStatus, pending_outbox: 0, pending_inbox: 0, documents: [] } }, isLoading: false }
+          : { data: undefined, isLoading: false };
       case "members":
         return {
           data: [{ user_id: "user-1", name: "User One", role: mocks.role }],
@@ -137,8 +176,9 @@ vi.mock("@tanstack/react-query", () => ({
       case "project-leader-changes":
         return { data: { items: [] }, isLoading: false };
       case "autonomous-project":
+        if (mocks.autonomousSnapshotLoading) return { data: undefined, isLoading: true };
         return {
-          data: {
+          data: mocks.autonomousSnapshot ?? {
             enabled: true,
             control: {
               paused: true,
@@ -170,7 +210,7 @@ vi.mock("@tanstack/react-query", () => ({
           isLoading: false,
         };
       default:
-        return { data: undefined, isLoading: false };
+        return { data: undefined, isLoading: false, refetch: vi.fn() };
     }
   },
 }));
@@ -426,7 +466,10 @@ vi.mock("./autonomous-control-center", () => ({
 }));
 
 vi.mock("./cockpit", () => ({
-  ProjectCockpitView: () => <div data-testid="project-cockpit-view" />,
+  ProjectCockpitView: (props: unknown) => {
+    mocks.cockpitViewProps = props;
+    return <div data-testid="project-cockpit-view" />;
+  },
 }));
 
 vi.mock("../../office", () => ({
@@ -437,8 +480,8 @@ vi.mock("../../office", () => ({
 }));
 
 vi.mock("../../layout/breadcrumb-header", () => ({
-  BreadcrumbHeader: ({ actions }: { actions: React.ReactNode }) => (
-    <header>{actions}</header>
+  BreadcrumbHeader: ({ actions, leaf }: { actions: React.ReactNode; leaf: React.ReactNode }) => (
+    <header><div data-testid="project-breadcrumb-leaf">{leaf}</div>{actions}</header>
   ),
 }));
 
@@ -488,7 +531,7 @@ function renderProjectDetail(search = "", hash = "") {
     getShareableUrl: mocks.getShareableUrl,
   };
 
-  renderWithI18n(
+  return renderWithI18n(
     <NavigationProvider value={adapter}>
       <ProjectDetail projectId={PROJECT.id} />
     </NavigationProvider>,
@@ -522,9 +565,153 @@ beforeEach(() => {
   mocks.retryAutonomousAction.mockReset();
   mocks.rerunAutonomousIssue.mockReset();
 	mocks.officeViewProps = null;
+	mocks.autonomousSnapshot = undefined;
+	mocks.autonomousSnapshotLoading = false;
+  mocks.docSyncStatus = null;
+  mocks.withWorkingDirectory = false;
+	mocks.advanceScoping.mockReset();
+	mocks.sendChatMessage.mockReset();
+	mocks.approveScopingDraft.mockReset();
+	mocks.cockpitViewProps = null;
+});
+
+afterEach(cleanup);
+
+describe("project document sync status", () => {
+	it.each([
+		["synced", "Synced"],
+		["syncing", "Syncing"],
+		["conflict", "Sync conflict"],
+		["failed", "Sync failed"],
+		["unknown", "Not synced"],
+	] as const)("shows the server's %s status beside the project title", (status, label) => {
+		mocks.withWorkingDirectory = true;
+		mocks.docSyncStatus = status;
+		renderProjectDetail();
+
+		expect(screen.getByTestId("project-doc-sync-status").textContent).toContain(label);
+		expect(screen.getByTestId("project-breadcrumb-leaf").textContent).toContain("Launch Plan");
+	});
+
+	it("shows the API's unknown status even when the project has no task working directory", () => {
+		mocks.docSyncStatus = "unknown";
+		renderProjectDetail();
+
+		expect(screen.getByTestId("project-doc-sync-status").textContent).toContain("Not synced");
+	});
 });
 
 describe("ProjectDetail content tabs", () => {
+  it("passes loaded scoping state through the real project route and guards the mutation by workspace role", async () => {
+    const scoping = {
+      status: "needs_input",
+      readiness_score: 35,
+      missing_dimensions: ["goal"],
+      turn_count: 1,
+      questions: [],
+    };
+    const response = {
+      ...scoping,
+      status: "processing",
+      turn_count: 2,
+      pending_task_id: "task-2",
+      session_id: "session-1",
+      task_id: "task-2",
+    };
+    mocks.autonomousSnapshot = {
+      enabled: true,
+      control: { paused: false, cancelled_at: null },
+      health: { active_workflows: 0 },
+      scoping,
+      team: { members: [] },
+    };
+    mocks.advanceScoping.mockResolvedValue(response);
+    renderProjectDetail();
+
+    const cockpitProps = mocks.cockpitViewProps as {
+      snapshot?: { scoping?: typeof scoping };
+      canControl: boolean;
+      onAdvanceScoping: (message: string) => Promise<typeof response | null>;
+      isAdvancingScoping: boolean;
+    };
+    expect(cockpitProps.snapshot?.scoping).toEqual(scoping);
+    expect(cockpitProps.canControl).toBe(true);
+    expect(cockpitProps.isAdvancingScoping).toBe(false);
+    await expect(cockpitProps.onAdvanceScoping("Add constraints")).resolves.toMatchObject({
+      status: "processing",
+      pending_task_id: "task-2",
+    });
+    expect(mocks.advanceScoping).toHaveBeenCalledWith({ projectId: PROJECT.id, message: "Add constraints" });
+
+    mocks.role = "member";
+    mocks.advanceScoping.mockClear();
+    renderProjectDetail();
+    const memberProps = mocks.cockpitViewProps as typeof cockpitProps;
+    expect(memberProps.canControl).toBe(false);
+    await expect(memberProps.onAdvanceScoping("Should be blocked")).resolves.toBeNull();
+    expect(mocks.advanceScoping).not.toHaveBeenCalled();
+  });
+
+  it("sends post-plan revision requests through the same Project Leader session", async () => {
+    mocks.autonomousSnapshot = {
+      enabled: true,
+      control: { paused: false, cancelled_at: null },
+      health: { active_workflows: 0 },
+      scoping: { status: "ready_for_approval", readiness_score: 100, missing_dimensions: [], turn_count: 3, questions: [] },
+      specification: { status: "approved", is_proposal: true, specification: { goal: "Current scope" } },
+      plan: { status: "approved" },
+      team: { members: [] },
+    };
+    mocks.sendChatMessage.mockResolvedValue({ message_id: "message-1", task_id: "task-revision", created_at: "2026-11-04T00:00:00Z" });
+    renderProjectDetail();
+
+    const cockpitProps = mocks.cockpitViewProps as {
+      onAdvanceScoping: (message: string) => Promise<{ status: string; pending_task_id?: string | null } | null>;
+    };
+    await expect(cockpitProps.onAdvanceScoping("Add an export flow")).resolves.toMatchObject({
+      status: "processing",
+      pending_task_id: "task-revision",
+    });
+    expect(mocks.sendChatMessage).toHaveBeenCalledWith("pm-session-1", "Add an export flow");
+    expect(mocks.advanceScoping).not.toHaveBeenCalled();
+  });
+
+  it("approves the persisted scoping draft instead of the project description", async () => {
+    const specification = {
+      goal: "Use the conversational scope",
+      summary: "The exact saved draft",
+      requirements: [],
+      non_functional_requirements: [],
+      constraints: [],
+      non_goals: [],
+      definition_of_done: [],
+      acceptance_expectations: [],
+    };
+    mocks.autonomousSnapshot = {
+      enabled: true,
+      control: { paused: false, cancelled_at: null },
+      health: { active_workflows: 0 },
+      scoping: { status: "ready_for_approval", readiness_score: 100, missing_dimensions: [], turn_count: 3, questions: [], specification },
+      team: { members: [] },
+    };
+    mocks.approveScopingDraft.mockResolvedValue({ approved: true, specification_revision_id: "spec-1", specification_revision: 1, specification_digest: "digest-1" });
+    renderProjectDetail();
+
+    const cockpitProps = mocks.cockpitViewProps as {
+      onApproveScopingDraft: () => Promise<boolean>;
+    };
+    await expect(cockpitProps.onApproveScopingDraft()).resolves.toBe(true);
+    expect(mocks.approveScopingDraft).toHaveBeenCalledWith({ projectId: PROJECT.id, specification });
+  });
+
+  it("does not expose a fabricated scoping snapshot while the database query is loading", () => {
+    mocks.autonomousSnapshotLoading = true;
+    renderProjectDetail();
+
+    const cockpitProps = mocks.cockpitViewProps as { snapshot?: unknown };
+    expect(cockpitProps.snapshot).toBeUndefined();
+  });
+
   it("renders the Cockpit view by default when no tab parameter is present", () => {
     renderProjectDetail();
 

@@ -142,6 +142,7 @@ type wave3ChangeFixture struct {
 	ctx                    context.Context
 	pool                   *pgxpool.Pool
 	store                  *Store
+	userID                 string
 	workspaceID            pgtype.UUID
 	projectID              pgtype.UUID
 	issueID                string
@@ -224,7 +225,7 @@ func newWave3ChangeFixture(t *testing.T) wave3ChangeFixture {
 	}
 	return wave3ChangeFixture{
 		ctx: ctx, pool: pool, store: store, workspaceID: workspaceUUID, projectID: projectUUID,
-		issueID: issueID, initialSpecificationID: initialRevision.ID, initialPlan: initialPlan, nodes: nodes,
+		userID: userID, issueID: issueID, initialSpecificationID: initialRevision.ID, initialPlan: initialPlan, nodes: nodes,
 	}
 }
 

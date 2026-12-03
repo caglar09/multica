@@ -9,12 +9,11 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
-
 )
 
 var (
 	ErrTeamPlannerUnavailable = errors.New("autonomous team planner runtime is unavailable")
-	ErrInvalidTeamPlan         = errors.New("invalid autonomous team plan")
+	ErrInvalidTeamPlan        = errors.New("invalid autonomous team plan")
 )
 
 type JSONGenerator interface {
@@ -24,18 +23,18 @@ type JSONGenerator interface {
 }
 
 type ModelBackedPlannerConfig struct {
-	Model      string
-	MaxAgents  int
-	Required   bool
-	Fallback   Planner
+	Model     string
+	MaxAgents int
+	Required  bool
+	Fallback  Planner
 }
 
 type ModelBackedPlanner struct {
-	llm      JSONGenerator
-	model    string
+	llm       JSONGenerator
+	model     string
 	maxAgents int
-	required bool
-	fallback Planner
+	required  bool
+	fallback  Planner
 }
 
 func NewModelBackedPlanner(client JSONGenerator, cfg ModelBackedPlannerConfig) *ModelBackedPlanner {
@@ -58,8 +57,8 @@ func NewModelBackedPlanner(client JSONGenerator, cfg ModelBackedPlannerConfig) *
 	}
 }
 
-func (p *ModelBackedPlanner) Name() string  { return "llm" }
-func (p *ModelBackedPlanner) Model() string { return p.model }
+func (p *ModelBackedPlanner) Name() string   { return "llm" }
+func (p *ModelBackedPlanner) Model() string  { return p.model }
 func (p *ModelBackedPlanner) MaxAgents() int { return p.maxAgents }
 
 type modelRole struct {
@@ -237,6 +236,8 @@ func normalizeModelRole(raw modelRole) (RoleSpec, error) {
 		Description:      safeRoleDescription(display, family, capabilities),
 		Capabilities:     capabilities,
 		Responsibilities: responsibilities,
+		Authority:        defaultRoleAuthority(role),
+		Required:         role == RoleProductManager || role == RoleQAEngineer,
 		Reason:           reason,
 		Instructions:     safeRoleInstructions(display, family, capabilities),
 	}, nil
@@ -346,22 +347,22 @@ func safeRoleInstructions(display, family string, capabilities []string) string 
 
 func defaultFamilyCapabilities(family string) []string {
 	defaults := map[string][]string{
-		"product": {"product_scope", "prioritization", "acceptance_criteria"},
+		"product":      {"product_scope", "prioritization", "acceptance_criteria"},
 		"architecture": {"system_design", "architecture", "technical_decisions"},
-		"frontend": {"frontend", "web_ui", "client_state"},
-		"backend": {"backend", "api", "database"},
-		"mobile": {"mobile", "ios", "android"},
-		"fullstack": {"frontend", "backend", "integration"},
-		"devops": {"ci_cd", "deployment", "infrastructure_as_code"},
-		"sre": {"reliability", "observability", "capacity"},
-		"security": {"threat_modeling", "application_security", "data_protection"},
-		"qa": {"testing", "regression", "quality_assurance"},
-		"review": {"code_review", "quality_gate"},
-		"data": {"data_pipeline", "data_quality", "analytics"},
-		"ai_ml": {"ai_ml", "evaluation", "model_integration"},
-		"database": {"database_design", "migrations", "query_performance"},
-		"design": {"ux", "ui", "accessibility"},
-		"release": {"release", "versioning", "rollout"},
+		"frontend":     {"frontend", "web_ui", "client_state"},
+		"backend":      {"backend", "api", "database"},
+		"mobile":       {"mobile", "ios", "android"},
+		"fullstack":    {"frontend", "backend", "integration"},
+		"devops":       {"ci_cd", "deployment", "infrastructure_as_code"},
+		"sre":          {"reliability", "observability", "capacity"},
+		"security":     {"threat_modeling", "application_security", "data_protection"},
+		"qa":           {"testing", "regression", "quality_assurance"},
+		"review":       {"code_review", "quality_gate"},
+		"data":         {"data_pipeline", "data_quality", "analytics"},
+		"ai_ml":        {"ai_ml", "evaluation", "model_integration"},
+		"database":     {"database_design", "migrations", "query_performance"},
+		"design":       {"ux", "ui", "accessibility"},
+		"release":      {"release", "versioning", "rollout"},
 	}
 	return append([]string(nil), defaults[family]...)
 }
@@ -482,7 +483,7 @@ func teamPlannerUserPrompt(input PlanningInput) (string, error) {
 	}
 	payload := map[string]any{
 		"project": projectPayload{
-			Title: truncateText(input.Project.Title, 500),
+			Title:       truncateText(input.Project.Title, 500),
 			Description: truncateText(input.Project.Description.String, 6000),
 		},
 	}
@@ -491,8 +492,8 @@ func teamPlannerUserPrompt(input PlanningInput) (string, error) {
 	}
 	if input.Issue != nil {
 		payload["trigger_issue"] = issuePayload{
-			Title: truncateText(input.Issue.Title, 500),
-			Description: truncateText(input.Issue.Description.String, 5000),
+			Title:              truncateText(input.Issue.Title, 500),
+			Description:        truncateText(input.Issue.Description.String, 5000),
 			AcceptanceCriteria: truncateText(string(input.Issue.AcceptanceCriteria), 3000),
 		}
 	}

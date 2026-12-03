@@ -250,10 +250,10 @@ func (p *Provisioner) applyPlan(
 				}
 			}
 			if _, err := qtx.AddSquadMember(ctx, db.AddSquadMemberParams{
-				SquadID:     lockedTeam.SquadID,
-				MemberType:  "agent",
-				MemberID:    agent.ID,
-				Role:        role.Role,
+				SquadID:    lockedTeam.SquadID,
+				MemberType: "agent",
+				MemberID:   agent.ID,
+				Role:       role.Role,
 			}); err != nil {
 				return Team{}, fmt.Errorf("add missing %s agent to squad: %w", role.Role, err)
 			}
@@ -378,20 +378,22 @@ func upsertTeamMemberRegistry(
 ) error {
 	capabilities, _ := json.Marshal(role.Capabilities)
 	responsibilities, _ := json.Marshal(role.Responsibilities)
+	authority, _ := json.Marshal(role.Authority)
 	_, err := tx.Exec(ctx, `
 		INSERT INTO autonomous_project_team_member (
 			team_id, role, agent_id, role_family, capabilities,
-			responsibilities, reason, active
+			responsibilities, reason, active, authority_boundary
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE, $8)
 		ON CONFLICT (team_id, role) DO UPDATE
 		SET agent_id = EXCLUDED.agent_id,
 		    role_family = EXCLUDED.role_family,
 		    capabilities = EXCLUDED.capabilities,
 		    responsibilities = EXCLUDED.responsibilities,
 		    reason = EXCLUDED.reason,
+		    authority_boundary = EXCLUDED.authority_boundary,
 		    active = TRUE
-	`, teamID, role.Role, agentID, role.Family, capabilities, responsibilities, role.Reason)
+	`, teamID, role.Role, agentID, role.Family, capabilities, responsibilities, role.Reason, authority)
 	return err
 }
 

@@ -2,6 +2,7 @@ package workflowruntime
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -128,6 +129,51 @@ func TestValidateGoalDriftReviewRequiresExactRequirements(t *testing.T) {
 	out.RequirementAttestations = []string{"REQ-A", "REQ-OLD"}
 	if err := validateGoalDriftReview(out, []string{"REQ-A", "REQ-B"}); err == nil {
 		t.Fatal("review with an unknown or missing requirement ID was accepted")
+	}
+}
+
+func TestScopeGoalReviewContextToPlanNodeRequirements(t *testing.T) {
+	full := goalReviewContext{
+		Goal:     "small MVP",
+		NonGoals: []string{"native mobile"},
+		Requirements: []goalReviewRequirement{
+			{ID: "REQ-1", Text: "model and persistence"},
+			{ID: "REQ-2", Text: "habit CRUD"},
+			{ID: "REQ-5", Text: "independent review"},
+		},
+	}
+
+	scoped, err := scopeGoalReviewContext(full, []string{"REQ-1", "REQ-5"})
+	if err != nil {
+		t.Fatalf("scope review context: %v", err)
+	}
+	if got := scoped.requirementIDs(); !slices.Equal(got, []string{"REQ-1", "REQ-5"}) {
+		t.Fatalf("scoped requirement IDs = %v", got)
+	}
+	if got := full.requirementIDs(); !slices.Equal(got, []string{"REQ-1", "REQ-2", "REQ-5"}) {
+		t.Fatalf("scoping mutated canonical context: %v", got)
+	}
+
+	score := 90
+	out := reviewVerdictOutput{
+		Verdict:                 "changes_requested",
+		Summary:                 "one scoped issue found",
+		GoalAlignmentScore:      &score,
+		GoalAlignmentRationale:  "the reviewed requirements were checked",
+		RequirementAttestations: []string{"REQ-1", "REQ-5"},
+	}
+	if err := validateGoalDriftReview(out, scoped.requirementIDs()); err != nil {
+		t.Fatalf("validate scoped attestations: %v", err)
+	}
+	if err := validateGoalDriftReview(out, full.requirementIDs()); err == nil {
+		t.Fatal("partial node review unexpectedly satisfied the full project requirements")
+	}
+
+	if _, err := scopeGoalReviewContext(full, []string{"REQ-1", "REQ-9"}); err == nil {
+		t.Fatal("unknown node requirement was accepted")
+	}
+	if _, err := scopeGoalReviewContext(full, []string{"REQ-1", "REQ-1"}); err == nil {
+		t.Fatal("duplicate node requirement was accepted")
 	}
 }
 

@@ -1711,12 +1711,12 @@ const PortableSpecificationRequirementSchema: z.ZodType<PortableSpecificationReq
 const PortableProjectSpecificationSchema: z.ZodType<PortableProjectSpecification> = z.object({
   goal: z.string(),
   summary: z.string(),
-  requirements: z.array(PortableSpecificationRequirementSchema),
-  non_functional_requirements: z.array(z.string()).default([]),
-  constraints: z.array(z.string()).default([]),
-  non_goals: z.array(z.string()).default([]),
-  definition_of_done: z.array(z.string()).default([]),
-  acceptance_expectations: z.array(z.string()).default([]),
+  requirements: z.array(PortableSpecificationRequirementSchema).nullish().transform((value) => value ?? []),
+  non_functional_requirements: z.array(z.string()).nullish().transform((value) => value ?? []),
+  constraints: z.array(z.string()).nullish().transform((value) => value ?? []),
+  non_goals: z.array(z.string()).nullish().transform((value) => value ?? []),
+  definition_of_done: z.array(z.string()).nullish().transform((value) => value ?? []),
+  acceptance_expectations: z.array(z.string()).nullish().transform((value) => value ?? []),
 }).loose();
 
 const PortablePlanSchema = z.object({
@@ -2490,6 +2490,174 @@ export const AutonomousQualityGateSchema = z.object({
   updated_at: z.string().default(""),
 }).loose();
 
+export const AutonomousProjectScopingStateSchema = z.object({
+  status: z.enum(["needs_input", "processing", "ready_for_approval", "approved"]).catch("needs_input"),
+  readiness_score: z.number().min(0).max(100).catch(0),
+  missing_dimensions: z.array(z.string()).catch([]),
+  turn_count: z.number().int().nonnegative().catch(0),
+  questions: z.array(z.object({
+    id: z.string().default(""),
+    question: z.string().default(""),
+    suggested_answers: z.array(z.string()).catch([]),
+  }).loose()).catch([]),
+  specification: PortableProjectSpecificationSchema.optional(),
+  pending_task_id: z.string().nullable().optional(),
+  session_id: z.string().optional(),
+  task_id: z.string().optional(),
+}).loose();
+
+export const AutonomousTeamPlanSchema = z.object({
+  version: z.number().optional(),
+  intent: z.string().optional(),
+  summary: z.string().optional(),
+  implementation_role: z.string().optional(),
+  route_role: z.string().optional(),
+  planner_name: z.string().optional(),
+  planner_model: z.string().nullable().optional(),
+  roles: z.array(z.object({
+    role: z.string().default(""),
+    family: z.string().default(""),
+    display_name: z.string().default(""),
+    capabilities: z.array(z.string()).optional(),
+    responsibilities: z.array(z.string()).optional(),
+    reason: z.string().optional(),
+    required: z.boolean().catch(false),
+    authority: z.object({
+      allowed_write_globs: z.array(z.string()).catch([]),
+      forbidden_globs: z.array(z.string()).catch([]),
+      can_execute_shell: z.boolean().catch(false),
+      can_mutate_repo: z.boolean().catch(false),
+      can_approve_qa: z.boolean().catch(false),
+    }).optional(),
+  }).loose()).catch([]),
+}).loose();
+
+export const AutonomousTeamDraftSchema = z.object({
+  status: z.enum(["awaiting_configuration", "provisioning", "applied"]).catch("awaiting_configuration"),
+  planner_name: z.string().default(""),
+  planner_model: z.string().nullable().catch(null),
+  plan: AutonomousTeamPlanSchema,
+  default_runtime_id: z.string().nullable().catch(null),
+  default_skill_ids: z.array(z.string()).catch([]),
+  created_at: z.string().default(""),
+  updated_at: z.string().default(""),
+  continuation_started_at: z.string().nullable().catch(null),
+  continuation_completed_at: z.string().nullable().catch(null),
+  selection_digest: z.string().catch(""),
+}).loose();
+
+export const AutonomousProjectDeliverableReviewSchema = z.object({
+  status: z.string().default("unknown"),
+  evidence_digest: z.string().default(""),
+  requires_human_review: z.boolean().catch(false),
+  risk: z.string().default("unknown"),
+  diff_files: z.number().int().nonnegative().catch(0),
+  diff_lines: z.number().int().nonnegative().catch(0),
+  evidence: z.record(z.string(), z.unknown()).catch({}),
+}).loose();
+
+export const AutonomousScopingTurnResponseSchema = z.object({
+  status: z.enum(["needs_input", "processing", "ready_for_approval", "approved"]).catch("needs_input"),
+  readiness_score: z.number().min(0).max(100).catch(0),
+  missing_dimensions: z.array(z.string()).catch([]),
+  turn_count: z.number().int().nonnegative().catch(0),
+  questions: z.array(z.object({
+    id: z.string().default(""),
+    question: z.string().default(""),
+    suggested_answers: z.array(z.string()).catch([]),
+  }).loose()).catch([]),
+  specification: PortableProjectSpecificationSchema.optional(),
+  pending_task_id: z.string().nullable().optional(),
+  session_id: z.string().optional(),
+  task_id: z.string().optional(),
+}).loose();
+
+export const AutonomousProjectDocSyncInboxItemSchema = z.object({
+  id: z.number().int().nonnegative(),
+  path: z.string().default(""),
+  content: z.string().default(""),
+  digest: z.string().default(""),
+  previous_digest: z.string().nullable().optional(),
+  status: z.string().default("awaiting_approval"),
+  observed_at: z.string().default(""),
+  suggested_specification: PortableProjectSpecificationSchema.optional(),
+  suggested_changed_fields: z.array(z.string()).catch([]),
+  suggested_plan: z.object({
+    goal: z.string().default(""),
+    specification: z.record(z.string(), z.unknown()).catch({}),
+    policy: z.record(z.string(), z.unknown()).catch({}),
+    nodes: z.array(z.record(z.string(), z.unknown())).catch([]),
+    edges: z.array(z.record(z.string(), z.unknown())).catch([]),
+  }).loose().optional(),
+  parse_error: z.string().optional(),
+}).loose();
+
+export const AutonomousProjectDocSyncSummarySchema = z.object({
+  status: z.enum(["synced", "syncing", "conflict", "failed", "unknown"]).catch("unknown"),
+  pending_outbox: z.number().int().nonnegative().catch(0),
+  pending_inbox: z.number().int().nonnegative().catch(0),
+  documents: z.array(z.object({
+    daemon_id: z.string().default(""),
+    path: z.string().default(""),
+    status: z.string().default("unknown"),
+    updated_at: z.string().default(""),
+  }).loose()).catch([]),
+}).loose();
+
+export const AutonomousProjectDocSyncStatusResponseSchema = z.object({
+  sync: AutonomousProjectDocSyncSummarySchema,
+}).loose();
+
+export const AutonomousProjectDocSyncInboxResponseSchema = z.object({
+  items: z.array(AutonomousProjectDocSyncInboxItemSchema).catch([]),
+  conflicts: z.array(z.object({
+    daemon_id: z.string().default(""),
+    path: z.string().default(""),
+    details: z.record(z.string(), z.string()).catch({}),
+    updated_at: z.string().default(""),
+  }).loose()).catch([]),
+  current_specification: z.object({
+    revision: z.number().int().nonnegative().catch(0),
+    digest: z.string().default(""),
+    specification: PortableProjectSpecificationSchema.nullable(),
+  }).loose().nullable().optional(),
+  current_plan: z.object({
+    revision: z.number().int().nonnegative().catch(0),
+    digest: z.string().default(""),
+    status: z.string().catch("unknown"),
+    plan: z.object({
+      goal: z.string().default(""),
+      specification: z.record(z.string(), z.unknown()).catch({}),
+      policy: z.record(z.string(), z.unknown()).catch({}),
+      nodes: z.array(z.record(z.string(), z.unknown())).catch([]),
+      edges: z.array(z.record(z.string(), z.unknown())).catch([]),
+    }).loose(),
+  }).loose().nullable().optional(),
+}).loose();
+
+export const ReviewAutonomousProjectDocSyncResponseSchema = z.object({
+  status: z.enum(["rejected", "staged"]).catch("staged"),
+  change_request_id: z.string().optional(),
+  specification_revision_id: z.string().optional(),
+  specification_revision: z.number().int().positive().optional(),
+  specification_digest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  plan_id: z.string().optional(),
+  plan_revision: z.number().int().positive().optional(),
+  plan_digest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+}).loose();
+
+export const AutonomousTeamDraftUpdateResponseSchema = z.object({
+  plan: AutonomousTeamPlanSchema,
+  selection_digest: z.string().min(1),
+}).loose();
+
+export const AutonomousDeliverableDecisionResponseSchema = z.object({
+  approved: z.boolean().optional(),
+  rejected: z.boolean().optional(),
+  status: z.string().default(""),
+  evidence_digest: z.string().default(""),
+}).loose();
+
 export const AutonomousProjectDeploymentSchema = z.object({
   id: z.string().default(""),
   environment: z.string().default("unknown"),
@@ -2540,10 +2708,12 @@ export const AutonomousProjectPlanSnapshotSchema = z.object({
     parent_epic_key: z.string().nullable().catch(null),
     kind: z.string().default(""),
     title: z.string().default(""),
+    description: z.string().optional(),
     status: z.string().default(""),
     priority: z.number().int().catch(0),
     risk: z.string().default("low"),
     required_role_family: z.string().nullable().catch(null),
+    required_capabilities: z.array(z.string()).catch([]),
     assigned_role: z.string().nullable().catch(null),
     assigned_agent_id: z.string().nullable().catch(null),
     materialized_issue_id: z.string().nullable().catch(null),
@@ -2561,8 +2731,15 @@ export const AutonomousProjectPlanSnapshotSchema = z.object({
     from: z.string().default(""),
     to: z.string().default(""),
     type: z.string().default("hard"),
+    required_artifact_type: z.string().optional(),
   }).loose()).catch([]),
   updated_at: z.string().default(""),
+}).loose();
+
+export const AutonomousPlanDraftUpdateResponseSchema = z.object({
+  updated: z.boolean().catch(false),
+  plan_digest: z.string().min(1),
+  revision: z.number().int().positive().catch(0),
 }).loose();
 
 export const AutonomousProjectSpecificationApprovalSchema = z.object({
@@ -2593,6 +2770,9 @@ export const AutonomousProjectSnapshotFieldsSchema = z.object({
   quality_gates: z.array(AutonomousQualityGateSchema).catch([]),
   deployments: z.array(AutonomousProjectDeploymentSchema).catch([]),
   specification: AutonomousProjectSpecificationApprovalSchema.nullable().catch(null),
+  scoping: AutonomousProjectScopingStateSchema.nullable().catch(null),
+  deliverable_reviews: z.record(z.string(), AutonomousProjectDeliverableReviewSchema).catch({}),
+  draft: AutonomousTeamDraftSchema.nullable().catch(null),
 }).loose();
 
 export const ApproveAutonomousProjectPlanResponseSchema = z.object({
@@ -2608,6 +2788,22 @@ export const ApproveProjectSpecificationResponseSchema = z.object({
   specification_revision: z.number().int().positive(),
   specification_digest: z.string().regex(/^[a-f0-9]{64}$/),
 }).loose();
+
+export const ApproveAutonomousProjectScopingResponseSchema = z.object({
+  approved: z.boolean(),
+  specification_revision_id: z.string().min(1),
+  specification_revision: z.number().int().positive(),
+  specification_digest: z.string().regex(/^[a-f0-9]{64}$/),
+}).loose();
+
+export type ApproveAutonomousProjectScopingResponse = z.infer<typeof ApproveAutonomousProjectScopingResponseSchema>;
+
+export const EMPTY_APPROVE_AUTONOMOUS_PROJECT_SCOPING_RESPONSE: ApproveAutonomousProjectScopingResponse = {
+  approved: false,
+  specification_revision_id: "",
+  specification_revision: 0,
+  specification_digest: "",
+};
 
 export type ApproveProjectSpecificationResponse = z.infer<typeof ApproveProjectSpecificationResponseSchema>;
 

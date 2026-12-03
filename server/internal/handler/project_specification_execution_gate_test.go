@@ -173,11 +173,8 @@ func TestStartProjectPlanningCanApproveReviewedProjectDescription(t *testing.T) 
 		purgeApprovalEventsForProject(t, projectID)
 	})
 
-	body, err := json.Marshal(map[string]string{"approved_project_description": description})
-	if err != nil {
-		t.Fatalf("encode reviewed project description: %v", err)
-	}
-	req := withURLParam(newRequestAs(testUserID, http.MethodPost, "/api/projects/"+project.ID+"/autonomous/planning/start", body), "id", project.ID)
+	req := withURLParam(newRequestAs(testUserID, http.MethodPost, "/api/projects/"+project.ID+"/autonomous/planning/start",
+		map[string]string{"approved_project_description": description}), "id", project.ID)
 	w := httptest.NewRecorder()
 	testHandler.StartProjectAutonomousPlanning(w, req)
 	if w.Code != http.StatusAccepted {
@@ -209,6 +206,100 @@ func TestStartProjectPlanningCanApproveReviewedProjectDescription(t *testing.T) 
 	t.Log("PROJECT_DESCRIPTION_SCOPE_APPROVAL_START_PASS")
 }
 
+func TestStartProjectPlanningCannotBypassConversationalScopingApproval(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	project := createProjectPermissionTestProject(t, "conversational scoping blocks legacy planning approval")
+	workspaceID := parseUUID(testWorkspaceID)
+	projectID := parseUUID(project.ID)
+	description := "Approved scope: build a daily planning app with four screens."
+	if _, err := testPool.Exec(ctx, `UPDATE project SET description=$2 WHERE id=$1`, projectID, description); err != nil {
+		t.Fatalf("set project description: %v", err)
+	}
+	if _, err := testPool.Exec(ctx, `
+		INSERT INTO autonomous_project_team_draft (
+			project_id,workspace_id,plan,planner_name,status,confirmed_at,confirmed_by
+		) VALUES ($1,$2,'{}'::jsonb,'test planner','applied',now(),$3)
+	`, projectID, workspaceID, pgtype.UUID{Bytes: uuid.MustParse(testUserID), Valid: true}); err != nil {
+		t.Fatalf("seed applied team draft: %v", err)
+	}
+	if _, err := testPool.Exec(ctx, `
+		INSERT INTO autonomous_project_scoping_state (
+			workspace_id,project_id,turn_count,draft_spec,status
+		) VALUES ($1,$2,1,'{"goal":"Build a daily planning app"}'::jsonb,'needs_input')
+	`, workspaceID, projectID); err != nil {
+		t.Fatalf("seed conversational scoping draft: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM autonomous_project_team_draft WHERE workspace_id=$1 AND project_id=$2`, workspaceID, projectID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM autonomous_project_scoping_state WHERE workspace_id=$1 AND project_id=$2`, workspaceID, projectID)
+		purgeApprovalEventsForProject(t, projectID)
+	})
+
+	req := withURLParam(newRequestAs(testUserID, http.MethodPost, "/api/projects/"+project.ID+"/autonomous/planning/start",
+		map[string]string{"approved_project_description": description}), "id", project.ID)
+	w := httptest.NewRecorder()
+	testHandler.StartProjectAutonomousPlanning(w, req)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("planning start with conversational draft status = %d, want 409: %s", w.Code, w.Body.String())
+	}
+	var revisionCount, headCount int
+	if err := testPool.QueryRow(ctx, `SELECT count(*) FROM autonomous_project_specification_revision WHERE workspace_id=$1 AND project_id=$2`, workspaceID, projectID).Scan(&revisionCount); err != nil {
+		t.Fatalf("count specification revisions: %v", err)
+	}
+	if err := testPool.QueryRow(ctx, `SELECT count(*) FROM autonomous_project_specification_head WHERE workspace_id=$1 AND project_id=$2`, workspaceID, projectID).Scan(&headCount); err != nil {
+		t.Fatalf("count specification heads: %v", err)
+	}
+	if revisionCount != 0 || headCount != 0 {
+		t.Fatalf("legacy planning path created %d revisions and %d heads, want none", revisionCount, headCount)
+	}
+}
+
+func TestStartProjectPlanningWaitsForScopingTurnEvenWithApprovedHead(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	project := createProjectPermissionTestProject(t, "planning waits for active scope turn")
+	workspaceID := parseUUID(testWorkspaceID)
+	projectID := parseUUID(project.ID)
+	createApprovedProjectSpecificationFixture(t, project.ID, "approved-before-scope-turn-"+uuid.NewString())
+	if _, err := testPool.Exec(ctx, `
+		INSERT INTO autonomous_project_team_draft (
+			project_id,workspace_id,plan,planner_name,status,confirmed_at,confirmed_by
+		) VALUES ($1,$2,'{}'::jsonb,'test planner','applied',now(),$3)
+	`, projectID, workspaceID, pgtype.UUID{Bytes: uuid.MustParse(testUserID), Valid: true}); err != nil {
+		t.Fatalf("seed applied team draft: %v", err)
+	}
+	if _, err := testPool.Exec(ctx, `
+		INSERT INTO autonomous_project_scoping_state (
+			workspace_id,project_id,turn_count,draft_spec,status
+		) VALUES ($1,$2,2,'{"goal":"Updated conversational scope"}'::jsonb,'processing')
+	`, workspaceID, projectID); err != nil {
+		t.Fatalf("seed processing scoping turn: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM autonomous_project_team_draft WHERE workspace_id=$1 AND project_id=$2`, workspaceID, projectID)
+		_, _ = testPool.Exec(ctx, `DELETE FROM autonomous_project_scoping_state WHERE workspace_id=$1 AND project_id=$2`, workspaceID, projectID)
+	})
+
+	req := withURLParam(newRequestAs(testUserID, http.MethodPost, "/api/projects/"+project.ID+"/autonomous/planning/start", nil), "id", project.ID)
+	w := httptest.NewRecorder()
+	testHandler.StartProjectAutonomousPlanning(w, req)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("planning start during scoping status = %d, want 409: %s", w.Code, w.Body.String())
+	}
+	var continuationStarted pgtype.Timestamptz
+	if err := testPool.QueryRow(ctx, `SELECT continuation_started_at FROM autonomous_project_team_draft WHERE workspace_id=$1 AND project_id=$2`, workspaceID, projectID).Scan(&continuationStarted); err != nil {
+		t.Fatalf("read planning continuation state: %v", err)
+	}
+	if continuationStarted.Valid {
+		t.Fatal("planning continuation started while a Project Manager scope turn was processing")
+	}
+}
+
 func TestStartProjectPlanningRejectsStaleReviewedProjectDescription(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
@@ -233,11 +324,8 @@ func TestStartProjectPlanningRejectsStaleReviewedProjectDescription(t *testing.T
 		purgeApprovalEventsForProject(t, projectID)
 	})
 
-	body, err := json.Marshal(map[string]string{"approved_project_description": "Stale scope"})
-	if err != nil {
-		t.Fatalf("encode stale project description: %v", err)
-	}
-	req := withURLParam(newRequestAs(testUserID, http.MethodPost, "/api/projects/"+project.ID+"/autonomous/planning/start", body), "id", project.ID)
+	req := withURLParam(newRequestAs(testUserID, http.MethodPost, "/api/projects/"+project.ID+"/autonomous/planning/start",
+		map[string]string{"approved_project_description": "Stale scope"}), "id", project.ID)
 	w := httptest.NewRecorder()
 	testHandler.StartProjectAutonomousPlanning(w, req)
 	if w.Code != http.StatusConflict {

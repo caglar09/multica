@@ -75,7 +75,7 @@ type BrainLearningJob struct {
 var allowedBrainMemoryTypes = map[string]struct{}{
 	"requirement": {}, "constraint": {}, "assumption": {}, "fact": {},
 	"architecture_decision": {}, "product_decision": {}, "risk": {},
-	"dependency": {}, "repository_fact": {}, "lesson": {},
+	"dependency": {}, "repository_fact": {}, "lesson": {}, "memory_checkpoint": {},
 }
 
 func (s *Store) GetBrainConfig(ctx context.Context, workspaceID, projectID pgtype.UUID) (BrainConfig, error) {

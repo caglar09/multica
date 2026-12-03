@@ -2,7 +2,9 @@ package handler
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"encoding/hex"
 	"strings"
 	"testing"
 
@@ -86,7 +88,7 @@ func TestMergeQueueRequiresCurrentLinkedReviewAndUnitEvidence(t *testing.T) {
 	if _, err := testPool.Exec(ctx, `
 		UPDATE autonomous_project_plan_node
 		SET materialized_issue_id=CASE node_key WHEN 'implement' THEN $3::uuid ELSE $4::uuid END,
-		    status='completed'
+		    status='running'
 		WHERE plan_id=$1 AND project_id=$2 AND node_key IN ('implement','review')
 	`, parseUUID(plan.ID), projectID, implementationIssue, reviewIssue); err != nil {
 		t.Fatalf("bind completed implementation and review nodes: %v", err)
@@ -114,8 +116,25 @@ func TestMergeQueueRequiresCurrentLinkedReviewAndUnitEvidence(t *testing.T) {
 		}
 		return artifactID
 	}
-	insertArtifact("implement", "implementation_handoff", map[string]any{"task_id": implementationTaskID})
-	reviewResult := map[string]any{"verdict": "approved", "findings": []any{}, "summary": "No blocking findings."}
+	implementationHandoff := map[string]any{
+		"task_id": implementationTaskID, "agent_id": agentID, "issue_id": implementationIssueID,
+		"spec_revision": 1,
+		"result": map[string]any{
+			"summary": "Implement the reviewed change.", "changed_files": []string{"packages/core/feature.ts"},
+			"commit_sha": commitSHA, "diff": "+ verified feature\n",
+		},
+		"guardrail_check": map[string]any{
+			"passed": true, "violations": []string{}, "base_sha": strings.Repeat("b", 40),
+			"commit_sha": commitSHA, "changed_files": []string{"packages/core/feature.ts"},
+			"diff_digest": strings.Repeat("c", 64), "policy_digest": strings.Repeat("d", 64),
+		},
+	}
+	insertArtifact("implement", "implementation_handoff", implementationHandoff)
+	reviewResult := map[string]any{
+		"verdict": "approved", "findings": []any{}, "summary": "No blocking findings.",
+		"goal_alignment_score": 95, "requirement_attestations": []string{"REQ-MERGE-1"},
+		"acceptance_criteria_checklist": []map[string]any{{"criterion": "Implement the reviewed change.", "passed": true, "proof_ref": "reviewed output"}},
+	}
 	reviewArtifactID := insertArtifact("review", "review", map[string]any{
 		"task_id": reviewTaskID, "result": reviewResult,
 	})
@@ -142,6 +161,62 @@ func TestMergeQueueRequiresCurrentLinkedReviewAndUnitEvidence(t *testing.T) {
 	`, workspaceID, projectID, parseUUID(plan.ID), unitEvidence, worktreePath, commitSHA); err != nil {
 		t.Fatalf("insert current deterministic unit evidence: %v", err)
 	}
+	sealTaskEvidence := func(nodeKey, issueID, taskID, developerAgentID, reviewerAgentID, criterion string) {
+		t.Helper()
+		var nodeID pgtype.UUID
+		var planRevision, specRevision int64
+		if err := testPool.QueryRow(ctx, `
+			SELECT n.id, p.revision, r.revision
+			FROM autonomous_project_plan_node n
+			JOIN autonomous_project_plan p ON p.id=n.plan_id
+			JOIN autonomous_project_specification_revision r ON r.id=p.specification_revision_id
+			WHERE n.plan_id=$1 AND n.node_key=$2
+		`, parseUUID(plan.ID), nodeKey).Scan(&nodeID, &planRevision, &specRevision); err != nil {
+			t.Fatalf("load %s evidence target: %v", nodeKey, err)
+		}
+		diff := "+ verified feature\n"
+		diffDigest := sha256.Sum256([]byte(diff))
+		policyDigest := sha256.Sum256([]byte("approved write boundary"))
+		bundle := projectorchestration.TaskEvidenceBundle{
+			NodeID: nodeID.String(), NodeKey: nodeKey, IssueID: issueID,
+			PlanRevision: planRevision, SpecRevision: specRevision, RequirementIDs: []string{"REQ-MERGE-1"},
+			DeveloperHandoff: projectorchestration.DeveloperEvidence{
+				AgentID: developerAgentID, CommitSHA: commitSHA, WorktreeBranch: "task/merge-queue-test",
+				ChangedFiles: []string{"packages/core/feature.ts"}, DiffLines: 1, DiffStat: "1 file, 1 line",
+				DiffPatch: diff, Summary: "Implement the reviewed change.",
+			},
+			DeterministicGates: []projectorchestration.DeterministicGateProof{{
+				GateType: "unit_test", RunnerType: "daemon_oci", ExecutedCommand: "go test ./...",
+				Status: "passed", ExitCode: 0, DurationMs: 12, RunnerEvidenceVerified: true,
+			}},
+			IndependentQAVerdict: projectorchestration.QAVerificationProof{
+				ReviewerAgentID: reviewerAgentID, Verdict: "approved", GoalAlignmentScore: 95,
+				RequirementAttestations: []string{"REQ-MERGE-1"},
+				CriteriaChecklist: []projectorchestration.CriterionCheck{{Criterion: criterion, Passed: true, ProofRef: "reviewed output"}},
+			},
+			GuardrailCheck: projectorchestration.GuardrailVerification{
+				Passed: true, Violations: []string{}, BaseSHA: strings.Repeat("b", 40), CommitSHA: commitSHA,
+				ChangedFiles: []string{"packages/core/feature.ts"}, DiffDigest: hex.EncodeToString(diffDigest[:]),
+				PolicyDigest: hex.EncodeToString(policyDigest[:]),
+			},
+		}
+		tx, err := testPool.Begin(ctx)
+		if err != nil {
+			t.Fatalf("begin %s evidence seal: %v", nodeKey, err)
+		}
+		defer tx.Rollback(ctx)
+		if _, requiresHuman, err := projectorchestration.RecordTaskEvidenceTx(ctx, tx, workspaceID, projectID, nodeID, bundle); err != nil || requiresHuman {
+			t.Fatalf("seal %s task evidence: requires_human=%v err=%v", nodeKey, requiresHuman, err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatalf("commit %s evidence seal: %v", nodeKey, err)
+		}
+		if _, err := testPool.Exec(ctx, `UPDATE autonomous_project_plan_node SET status='completed' WHERE id=$1`, nodeID); err != nil {
+			t.Fatalf("complete evidence-sealed %s node: %v", nodeKey, err)
+		}
+	}
+	sealTaskEvidence("implement", implementationIssueID, implementationTaskID, agentID, agentID+"-qa", "Implement the reviewed change.")
+	sealTaskEvidence("review", reviewIssueID, reviewTaskID, agentID+"-review", agentID, "Independently review the change.")
 	changeSetID := pgtype.UUID{Valid: true, Bytes: [16]byte{11}}
 	if _, err := testPool.Exec(ctx, `
 		INSERT INTO autonomous_project_change_set (

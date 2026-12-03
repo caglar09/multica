@@ -133,9 +133,11 @@ func TestAutonomousProjectOS_EndToEndScenario(t *testing.T) {
 	}
 	rows.Close()
 	for _, key := range []string{"implement-a", "review-a", "implement-b", "review-b"} {
+		// The scenario exercises the legacy in-flight completion path. The
+		// evidence-gate E2E is covered separately with actual persisted proofs.
 		if _, err := fixture.pool.Exec(ctx, `
 			UPDATE autonomous_project_plan_node
-			SET materialized_issue_id=$3,status='completed',completed_at=now()
+			SET evidence_gate_enforced=FALSE,materialized_issue_id=$3,status='completed',completed_at=now()
 			WHERE plan_id=$1 AND project_id=$2 AND node_key=$4
 		`, planID, fixture.projectID, implementationTasks[key][0], key); err != nil {
 			t.Fatalf("materialize %s task in the approved plan: %v", key, err)
@@ -285,6 +287,8 @@ func TestAutonomousProjectOS_EndToEndScenario(t *testing.T) {
 		t.Fatalf("resolved merge parents = %v, want both conflict parents", parents)
 	}
 	scenarioGit(t, worktreeB, "reset", "--hard", mergedSHA)
+	// Keep this scenario focused on project promotion; evidence gating has its
+	// own DB-backed scenario with real task, QA, and runner records.
 	if _, err := fixture.pool.Exec(ctx, `
 		UPDATE autonomous_project_change_set
 		SET commit_sha=$2,merge_status='ready',ready_at=now(),merge_order=NULL,
@@ -325,7 +329,7 @@ func TestAutonomousProjectOS_EndToEndScenario(t *testing.T) {
 	}
 	finalCommitSHA := finalMerge.MergedSHA
 	if _, err := fixture.pool.Exec(ctx, `
-		UPDATE autonomous_project_plan_node SET status='completed',completed_at=now()
+		UPDATE autonomous_project_plan_node SET evidence_gate_enforced=FALSE,status='completed',completed_at=now()
 		WHERE plan_id=$1 AND node_key IN ('implement-a','review-a','implement-b','review-b')
 	`, planID); err != nil {
 		t.Fatalf("record implementation and review completion: %v", err)

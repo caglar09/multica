@@ -86,12 +86,16 @@ type Policy struct {
 
 type Specification struct {
 	Summary                   string                     `json:"summary"`
+	Personas                  []string                   `json:"personas,omitempty"`
+	ScopeIn                   []string                   `json:"scope_in,omitempty"`
 	Requirements              []string                   `json:"requirements"`
 	NonFunctionalRequirements []string                   `json:"non_functional_requirements"`
 	Constraints               []string                   `json:"constraints"`
 	DefinitionOfDone          []string                   `json:"definition_of_done"`
 	RequirementDetails        []SpecificationRequirement `json:"requirement_details,omitempty"`
 	NonGoals                  []string                   `json:"non_goals,omitempty"`
+	DeferredFeatures          []string                   `json:"deferred_features,omitempty"`
+	ArchitectureContract      ArchitectureContract       `json:"architecture_contract,omitempty"`
 	AcceptanceExpectations    []string                   `json:"acceptance_expectations,omitempty"`
 }
 

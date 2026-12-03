@@ -62,7 +62,9 @@ func newSynchronousBrainFixture(t *testing.T) *synchronousBrainFixture {
 	projectIDText := fixture.Project(t, "Synchronous brain project")
 	t.Cleanup(func() {
 		cleanupCtx := context.Background()
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM autonomous_project_team_member WHERE team_id IN (SELECT id FROM autonomous_project_team WHERE project_id=$1)`, projectIDText)
 		for _, table := range []string{
+			"autonomous_project_team",
 			"autonomous_project_context_compilation",
 			"autonomous_project_brain_snapshot",
 			"autonomous_project_brain_entry",
@@ -87,6 +89,16 @@ func newSynchronousBrainFixture(t *testing.T) *synchronousBrainFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	teamID := uuid.NewString()
+	fixture.Insert(t, "autonomous_project_team", testutil.Cols{
+		"id": teamID, "workspace_id": workspaceIDText, "project_id": projectIDText,
+		"squad_id": uuid.NewString(), "intent": "synchronous brain test team",
+		"status": "active", "created_by_agent_id": agentIDText, "owner_user_id": userID,
+	})
+	fixture.InsertNoID(t, "autonomous_project_team_member", testutil.Cols{
+		"team_id": teamID, "role": "backend_engineer", "agent_id": agentIDText,
+		"authority_boundary": testutil.Raw(`'{"allowed_write_globs":["server/**"],"can_execute_shell":true,"can_mutate_repo":true,"can_approve_qa":false}'::jsonb`),
+	}, "team_id=$1 AND agent_id=$2", d2ParseUUID(t, teamID), agentID)
 	specification := projectorchestration.ProjectSpecification{
 		Goal:    "Select and implement project memory retrieval.",
 		Summary: "Architecture choices are approved before dependent project work runs.",
@@ -108,9 +120,11 @@ func newSynchronousBrainFixture(t *testing.T) *synchronousBrainFixture {
 	)
 	predecessorIssueIDText := fixture.Issue(t, "Choose PostgreSQL pgvector memory", testutil.Cols{
 		"project_id": projectIDText, "description": "Choose the vector storage and recall technology.",
+		"assignee_type": "agent", "assignee_id": agentIDText,
 	})
 	dependentIssueIDText := fixture.Issue(t, "Implement PostgreSQL pgvector retrieval", testutil.Cols{
 		"project_id": projectIDText, "description": "Use the selected PostgreSQL pgvector memory design.",
+		"assignee_type": "agent", "assignee_id": agentIDText,
 	})
 	predecessorIssueID, err := util.ParseUUID(predecessorIssueIDText)
 	if err != nil {

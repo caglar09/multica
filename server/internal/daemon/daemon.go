@@ -30,6 +30,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/internal/daemon/repocache"
+	"github.com/multica-ai/multica/server/internal/projectorchestration"
 	"github.com/multica-ai/multica/server/internal/selfexec"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/agent"
@@ -2181,6 +2182,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	go d.autoUpdateLoop(ctx)
 	go d.tokenRenewalLoop(ctx)
 	go d.terminalOutboxLoop(ctx)
+	go d.projectDocSyncLoop(ctx)
 
 	// Preflight succeeded and the background loops are up: the daemon has
 	// registered its runtimes and can now claim and run tasks. Flip /health
@@ -7969,6 +7971,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if task.ProjectDevelopmentBranch != "" && localAssignment == nil {
 		return TaskResult{}, errors.New("autonomous project code tasks require a local_directory resource on this daemon")
 	}
+	if task.ProjectDevelopmentBranch != "" && localAssignment != nil && !localAssignment.UsesWorktree() {
+		return TaskResult{}, errors.New("autonomous project code tasks require an isolated local_directory worktree")
+	}
 	// Reuse intentionally skipped for local_directory tasks: the prior
 	// WorkDir is the user's own path (always present) but the reuse path
 	// loses the envRoot association the GC loop needs, and re-running
@@ -8373,6 +8378,33 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				taskResult.WorktreeChangedFiles = append([]string(nil), outcome.ChangedFiles...)
 			}
 			if finalizeErr == nil {
+				if task.ProjectDevelopmentBranch != "" {
+					if task.ProjectWriteBoundary == nil {
+						taskResult.Status = "failed"
+						taskResult.FailureReason = "project_guardrail_violation"
+						taskResult.Comment = "autonomous project task is missing its server-issued write boundary"
+						return
+					}
+					proof, guardErr := projectorchestration.VerifyCommittedDiffAgainstBoundary(
+						context.Background(), env.LocalWorktree.GitRoot, outcome.BaseSHA, outcome.CommitSHA,
+						outcome.ChangedFiles, *task.ProjectWriteBoundary,
+					)
+					if guardErr != nil {
+						taskResult.Status = "failed"
+						taskResult.FailureReason = "project_guardrail_violation"
+						taskResult.Comment = guardErr.Error()
+						return
+					}
+					proof.PolicyDigest = projectorchestration.ProjectWriteBoundaryDigest(*task.ProjectWriteBoundary)
+					comment, proofErr := addProjectGuardrailProof(taskResult.Comment, proof)
+					if proofErr != nil {
+						taskResult.Status = "failed"
+						taskResult.FailureReason = "project_guardrail_violation"
+						taskResult.Comment = "autonomous project handoff is not a JSON object; guardrail proof could not be attached"
+						return
+					}
+					taskResult.Comment = comment
+				}
 				// The configured local_directory becomes authoritative only after
 				// Finalize confirms the disposable task worktree is actually gone.
 				if localAssignment != nil {
